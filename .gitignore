@@ -1,0 +1,10 @@
+# Planos y datos reales de clientes: nunca a git
+obras/
+insumos/
+data/privado/
+# Paquete y descargas
+dist/
+ruedas/
+python-*-embed-*.zip
+__pycache__/
+*.pyc

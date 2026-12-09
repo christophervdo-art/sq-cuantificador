@@ -1,0 +1,169 @@
+"""Áreas a cuantificar: se proponen desde el plano y las revisa una persona.
+
+Cantidad de una partida = (área + perímetro con muro × altura) × piezas (niveles).
+Si dentro de un área hay otras áreas medidas (p. ej. un cuarto de máquinas sobre la azotea), su superficie se
+descuenta del área que las contiene («descuento») para no contarla dos veces.
+Si el plano ya trae la etiqueta «ID cantidad» (capa SQ-IMPER-MEDIDO de una cuantificación anterior),
+esa cantidad se conserva como «cantidad del plano» y la altura se deduce de ella.
+"""
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import asdict, dataclass, field
+
+from .lector import ETIQUETA, Plano, Poligono, niveles_de, titulos_de_planta
+
+ESTADOS = ("pendiente", "va", "no_va", "por_confirmar")
+GRUPOS = ("base", "opcional", "por_confirmar")
+
+
+@dataclass
+class Area:
+    id: str
+    plano: str
+    planta: str
+    nombre: str
+    sistema: str
+    grupo: str
+    pts: list[list[float]]
+    area: float
+    perimetro: float
+    perimetro_muro: float
+    altura: float
+    piezas: int = 1
+    origen: str = ""
+    estado: str = "pendiente"
+    nota: str = ""
+    cantidad_plano: float | None = None
+    descuento: float = 0.0
+    manual: bool = False
+    historial: list[dict] = field(default_factory=list)
+
+    @property
+    def cantidad(self) -> float:
+        return round((self.area_neta + self.perimetro_muro * self.altura) * self.piezas, 4)
+
+    @property
+    def area_neta(self) -> float:
+        return round(max(0.0, self.area - self.descuento), 4)
+
+    def a_dict(self) -> dict:
+        d = asdict(self)
+        d["cantidad"] = self.cantidad
+        d["area_neta"] = self.area_neta
+        return d
+
+
+def _area_pts(pts) -> float:
+    s = 0.0
+    for i in range(len(pts)):
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % len(pts)]
+        s += x1 * y2 - x2 * y1
+    return abs(s) / 2
+
+
+def _per_pts(pts) -> float:
+    return sum(math.dist(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts)))
+
+
+def recalcular(a: Area) -> Area:
+    a.area = round(_area_pts(a.pts), 4)
+    a.perimetro = round(_per_pts(a.pts), 4)
+    return a
+
+
+def _dentro(px: float, py: float, pts) -> bool:
+    dentro = False
+    n = len(pts)
+    for i in range(n):
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % n]
+        if (y1 > py) != (y2 > py) and px < (x2 - x1) * (py - y1) / (y2 - y1) + x1:
+            dentro = not dentro
+    return dentro
+
+
+def _planta_de(x: float, y: float, titulos) -> str:
+    if not titulos:
+        return "Planta"
+    # Plantas en fila: la del título más cercano en X (y si empatan, en Y).
+    t = min(titulos, key=lambda t: (abs(t.x - x), abs(t.y - y)))
+    return t.texto[:60]
+
+
+def proponer(plano: Plano, reglas: dict, prefijo: str, inicio: int = 1) -> list[Area]:
+    """Propuestas a partir de un plano: primero las áreas ya medidas (con etiqueta), luego las candidatas."""
+    titulos = titulos_de_planta(plano)
+    medidas = set(reglas.get("capas_medidas", []))
+    candidatas = [c.lower() for c in reglas.get("capas_candidatas", [])]
+    sistema_color = reglas.get("sistema_por_color", {})
+    grupo_color = reglas.get("grupo_por_color", {})
+    sistemas = reglas.get("sistemas", {})
+    minimo = float(reglas.get("area_minima_m2", 0.25))
+    etiquetas = [(m.group(1).upper(), float(m.group(2).replace(",", "")), t) for t in plano.textos
+                 if t.capa in medidas and (m := ETIQUETA.match(t.texto))]
+    areas: list[Area] = []
+    usados: set[str] = set()
+    patron = re.compile(rf"^{re.escape(prefijo)}-(\d+)$")
+    n = max([inicio - 1, *(int(m.group(1)) for i, _, _ in etiquetas if (m := patron.match(i)))]) + 1
+
+    def nueva(p: Poligono, ident: str, cantidad_plano: float | None, origen: str) -> Area:
+        sis = sistema_color.get(str(p.color), "")
+        altura = sistemas.get(sis, {}).get("altura", reglas.get("alturas", {}).get("zoclo", 0.10))
+        per = p.perimetro
+        cx, cy = p.centro
+        planta = _planta_de(cx, cy, titulos)
+        return Area(
+            id=ident, plano=plano.nombre, planta=planta, nombre="", piezas=niveles_de(planta),
+            sistema=sis, grupo=grupo_color.get(str(p.color), "base"),
+            pts=[[round(x, 4), round(y, 4)] for x, y in p.pts], area=round(p.area, 4), perimetro=round(per, 4),
+            perimetro_muro=round(per, 4), altura=altura, origen=origen, cantidad_plano=cantidad_plano,
+        )
+
+    medidos = [p for p in plano.poligonos if p.capa in medidas and p.tipo != "HATCH"]
+    for p in plano.poligonos:
+        if p.area < minimo:
+            continue
+        if p.capa in medidas and p.tipo != "HATCH":
+            et = next(((i, q) for i, q, t in etiquetas if i not in usados and _dentro(t.x, t.y, p.pts)), None)
+            if et is None:  # etiqueta fuera del polígono: la más cercana al centro
+                cx, cy = p.centro
+                cerca = sorted(((math.dist((cx, cy), (t.x, t.y)), i, q) for i, q, t in etiquetas if i not in usados))
+                et = (cerca[0][1], cerca[0][2]) if cerca and cerca[0][0] < max(5.0, math.sqrt(p.area)) else None
+            if et:
+                usados.add(et[0])
+                areas.append(nueva(p, et[0], et[1], f"{plano.nombre} · capa {p.capa}"))
+            else:
+                areas.append(nueva(p, f"{prefijo}-{n:03d}", None, f"{plano.nombre} · capa {p.capa}")); n += 1
+        elif p.capa not in medidas and not p.capa.upper().startswith("SQ-") \
+                and any(c in p.capa.lower() for c in candidatas) \
+                and not any(_dentro(*p.centro, m.pts) for m in medidos):
+            areas.append(nueva(p, f"{prefijo}-{n:03d}", None, f"{plano.nombre} · capa {p.capa} (propuesta)")); n += 1
+    # Sin sistema por color (p. ej. naranja «Por confirmar»): el sistema más usado del plano, con nota.
+    usados_sis = [a.sistema for a in areas if a.sistema]
+    if usados_sis:
+        comun = max(set(usados_sis), key=usados_sis.count)
+        for a in areas:
+            if not a.sistema:
+                a.sistema, a.nota = comun, (a.nota + " Sistema supuesto: el más usado del plano.").strip()
+                a.altura = sistemas.get(comun, {}).get("altura", a.altura)
+    descontar_interiores(areas)
+    for a in areas:
+        if a.cantidad_plano is not None and a.perimetro_muro > 0:
+            # La etiqueta trae la cantidad total de una pieza: altura = (cantidad − área neta) / perímetro.
+            a.altura = max(0.0, round((a.cantidad_plano - a.area_neta) / a.perimetro_muro, 6))
+    return areas
+
+
+def _contiene(a: Area, b: Area) -> bool:
+    return b is not a and b.plano == a.plano and b.area < a.area and all(_dentro(x, y, a.pts) for x, y in b.pts[:: max(1, len(b.pts) // 8)])
+
+
+def descontar_interiores(areas: list[Area]) -> None:
+    """descuento = suma de las áreas hijas directas (dentro de esta y no dentro de otra hija)."""
+    for a in areas:
+        hijas = [b for b in areas if b.estado != "no_va" and _contiene(a, b)]
+        directas = [b for b in hijas if not any(_contiene(c, b) for c in hijas)]
+        a.descuento = round(sum(b.area for b in directas), 4)

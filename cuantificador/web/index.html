@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="llave" content="__LLAVE__">
+<title>Cuantificador SQ</title>
+<style>
+/* Pantalla de trabajo: plano grande a la derecha, lista y ficha a la izquierda. Sobria, legible, sin adornos. */
+:root{color-scheme:light;--bg:#f4f6f7;--panel:#fff;--ink:#15191d;--mut:#5d6873;--rule:#dde2e6;--ac:#0b5d63;--ac2:#e6f1f2;
+--va:#1d7a3a;--no:#b3261e;--conf:#c46a00;--pend:#8a96a1;--sel:#e0007a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI",system-ui,sans-serif;display:grid;grid-template-rows:auto 1fr;overflow:hidden}
+header{display:flex;align-items:center;gap:12px;padding:8px 14px;background:var(--ac);color:#fff;flex-wrap:wrap}
+header h1{font-size:17px;margin:0 8px 0 0;font-weight:600}
+header .v{opacity:.7;font-size:12px}
+header select,header button{min-height:34px}
+main{display:grid;grid-template-columns:400px minmax(0,1fr);min-height:0}
+aside{background:var(--panel);border-right:1px solid var(--rule);display:flex;flex-direction:column;min-height:0}
+.sec{padding:10px 14px;border-bottom:1px solid var(--rule)}
+.sec h2{font-size:12px;text-transform:none;color:var(--mut);margin:0 0 6px;font-weight:600}
+button,select,input,textarea{font:inherit}
+button{min-height:34px;padding:0 12px;border-radius:6px;border:1px solid var(--rule);background:#fff;color:var(--ink);cursor:pointer}
+button.pri{background:var(--ac);border-color:var(--ac);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #5cc3c9;outline-offset:1px}
+input,select,textarea{border:1px solid var(--rule);border-radius:6px;padding:5px 8px;background:#fff;min-height:32px}
+.fila{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.planos label{display:flex;gap:8px;align-items:center;font-size:13px;padding:3px 0}
+.chip{display:inline-block;width:10px;height:10px;border-radius:2px;flex:none}
+.filtros{display:flex;gap:4px;flex-wrap:wrap}
+.filtros button{min-height:28px;padding:0 8px;font-size:12px}
+.filtros button[aria-pressed=true]{background:var(--ac2);border-color:var(--ac);color:var(--ac);font-weight:600}
+#lista{overflow:auto;flex:1;min-height:120px}
+.it{display:grid;grid-template-columns:8px 1fr auto;gap:8px;padding:7px 14px;border-bottom:1px solid var(--rule);cursor:pointer;align-items:center}
+.it:hover{background:#f7fafa}.it.sel{background:var(--ac2)}
+.it .e{width:8px;height:28px;border-radius:2px}
+.it b{font-weight:600}.it small{color:var(--mut);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .q{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.tot{font-size:13px;font-variant-numeric:tabular-nums}
+.tot div{display:flex;justify-content:space-between;gap:8px}
+#zona{position:relative;min-height:0;overflow:hidden;background:#fbfcfc}
+#cv{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+#cv.trazo{cursor:crosshair}
+.flota{position:absolute;background:var(--panel);border:1px solid var(--rule);border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.08)}
+#ficha{right:12px;top:12px;width:340px;padding:12px;max-height:calc(100% - 24px);overflow:auto;display:none}
+#ficha h3{margin:0 0 2px;font-size:16px}
+#ficha .cant{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;margin:6px 0 2px}
+#ficha .calc{color:var(--mut);font-size:12px}
+#ficha label{display:block;font-size:12px;color:var(--mut);margin-top:8px}
+#ficha label input,#ficha label select,#ficha label textarea{width:100%;color:var(--ink);font-size:14px}
+.dos{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+.est{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:10px}
+.est button{font-weight:600}
+.est .va[aria-pressed=true]{background:var(--va);border-color:var(--va);color:#fff}
+.est .no[aria-pressed=true]{background:var(--no);border-color:var(--no);color:#fff}
+.est .cf[aria-pressed=true]{background:var(--conf);border-color:var(--conf);color:#fff}
+#barra{left:12px;bottom:12px;padding:6px 10px;font-size:12px;color:var(--mut);display:flex;gap:10px;align-items:center}
+#herr{left:12px;top:12px;padding:6px;display:flex;gap:6px}
+#msg{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#15191d;color:#fff;padding:10px 16px;border-radius:8px;display:none;max-width:80vw;z-index:9}
+[hidden]{display:none!important}
+#vacio{position:absolute;inset:0;display:grid;place-items:center;color:var(--mut);text-align:center;padding:40px}
+#exp{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:8;place-items:center}
+#exp .caja{background:#fff;border-radius:10px;padding:18px;width:min(560px,92vw);max-height:80vh;overflow:auto}
+.err{color:var(--no)}
+kbd{font:12px ui-monospace,monospace;border:1px solid var(--rule);border-radius:4px;padding:0 4px;background:#fff}
+</style>
+</head>
+<body>
+<header>
+  <h1>Cuantificador SQ</h1>
+  <label class="fila" style="gap:6px">Obra <select id="obraSel" aria-label="Obra"></select></label>
+  <button id="nuevaObra">Nueva obra</button>
+  <span style="flex:1"></span>
+  <button class="pri" id="btnExportar" disabled>Exportar para la app</button>
+  <span class="v">v__VERSION__</span>
+</header>
+<main>
+<aside>
+  <div class="sec" id="secDatos" hidden>
+    <div class="fila"><label style="flex:1">Proyecto<br><input id="proyecto" style="width:100%"></label><label style="width:130px">Folio de la cotización<br><input id="folio" style="width:100%" placeholder="COT-…"></label></div>
+  </div>
+  <div class="sec" id="secPlanos" hidden>
+    <h2>Planos (copias; el original no se toca)</h2>
+    <div class="planos" id="planos"></div>
+    <div class="fila" style="margin-top:6px"><label class="fila"><button id="btnAgregar">Agregar planos DXF…</button><input type="file" id="archivos" accept=".dxf" multiple hidden></label><span id="carga" style="color:var(--mut);font-size:12px"></span></div>
+  </div>
+  <div class="sec" id="secFiltros" hidden>
+    <div class="fila" style="margin-bottom:6px"><input id="buscar" placeholder="Buscar ID, planta o nombre" style="flex:1"></div>
+    <div class="filtros" id="filtros"></div>
+  </div>
+  <div id="lista"></div>
+  <div class="sec tot" id="totales"></div>
+</aside>
+<section id="zona">
+  <canvas id="cv"></canvas>
+  <div id="vacio">Crea o elige una obra y agrega sus planos DXF.<br>Puedes abrir el original y el medido para verlos encimados.</div>
+  <div class="flota" id="herr" hidden>
+    <button id="btnRellenar" title="Clic dentro de un cuarto cerrado y la herramienta toma su contorno (tecla R)">Clic en el cuarto</button>
+    <button id="btnTrazar" title="Clic para cada vértice; Enter o doble clic para cerrar; Esc cancela (tecla T)">Trazar área</button>
+    <button id="btnEncuadrar">Ver todo</button>
+  </div>
+  <div class="flota" id="ficha"></div>
+  <div class="flota" id="barra" hidden><span id="info"></span><span><kbd>V</kbd> va · <kbd>N</kbd> no va · <kbd>C</kbd> por confirmar · <kbd>↑</kbd><kbd>↓</kbd> siguiente</span></div>
+</section>
+</main>
+<div id="exp"><div class="caja" id="expCaja"></div></div>
+<div id="msg" role="status"></div>
+<script>
+{
+const LLAVE = document.querySelector('meta[name=llave]').content;
+const $ = (id) => document.getElementById(id);
+const fmt = (n, d = 2) => Number(n || 0).toLocaleString('es-MX', { minimumFractionDigits: d, maximumFractionDigits: d });
+const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const EST = { pendiente: ['Pendiente', 'var(--pend)'], va: ['Va', 'var(--va)'], no_va: ['No va', 'var(--no)'], por_confirmar: ['Por confirmar', 'var(--conf)'] };
+const COLORES_PLANO = ['#5b6670', '#2f7de1', '#c46a00', '#2e9e5b'];
+let obra = null, segs = {}, visibles = {}, sel = null, filtro = 'todas', view = null, trazo = null, arrastre = null;
+
+async function api(ruta, opc = {}) {
+  const r = await fetch('/api/' + ruta, { ...opc, headers: { 'X-Llave': LLAVE, ...(opc.headers || {}) } });
+  const ct = r.headers.get('Content-Type') || '';
+  const d = ct.includes('json') ? await r.json() : await r.arrayBuffer();
+  if (!r.ok) throw new Error(d.error || ('Error ' + r.status));
+  return d;
+}
+function aviso(t, ms = 3500) { const m = $('msg'); m.textContent = t; m.style.display = 'block'; clearTimeout(aviso.t); aviso.t = setTimeout(() => m.style.display = 'none', ms); }
+
+// ---------- Obras ----------
+async function cargarObras(elegir) {
+  const d = await api('obras');
+  $('obraSel').innerHTML = '<option value="">— Elige una obra —</option>' + d.obras.map((o) => `<option>${esc(o.nombre)}</option>`).join('');
+  const ult = elegir || localStorage.getItem('obra');
+  if (ult && d.obras.some((o) => o.nombre === ult)) { $('obraSel').value = ult; await abrirObra(ult); }
+}
+$('obraSel').onchange = () => abrirObra($('obraSel').value);
+$('nuevaObra').onclick = async () => {
+  const nombre = (window.prompt ? prompt('Nombre de la obra (p. ej. «BSL Barrio Santa Lucía»):') : '') || '';
+  if (!nombre.trim()) return;
+  const prefijo = (prompt('Prefijo de los ID (p. ej. BSL):') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  try { const o = await api('obras', { method: 'POST', body: JSON.stringify({ nombre, prefijo }) }); await cargarObras(o.nombre); } catch (e) { aviso(e.message); }
+};
+async function abrirObra(nombre) {
+  if (!nombre) return;
+  localStorage.setItem('obra', nombre);
+  obra = await api('obras/' + encodeURIComponent(nombre));
+  segs = {}; sel = null; view = null;
+  for (const p of obra.planos) { visibles[p.id] = visibles[p.id] ?? true; segs[p.id] = new Float32Array(await api(`obras/${encodeURIComponent(nombre)}/seg/${p.id}`)); }
+  for (const id of ['secDatos', 'secPlanos', 'secFiltros', 'herr', 'barra']) $(id).hidden = false;
+  $('proyecto').value = obra.proyecto || ''; $('folio').value = obra.folio || '';
+  $('btnExportar').disabled = false;
+  pintarTodo(); encuadrar();
+}
+for (const id of ['proyecto', 'folio']) $(id).onchange = async () => { if (!obra) return; obra[id] = $(id).value; await api(`obras/${encodeURIComponent(obra.nombre)}/datos`, { method: 'POST', body: JSON.stringify({ [id]: $(id).value }) }); aviso('Guardado'); };
+
+// ---------- Planos ----------
+$('btnAgregar').onclick = () => $('archivos').click();
+$('archivos').onchange = async (e) => {
+  for (const f of e.target.files) {
+    if (!/\.dxf$/i.test(f.name)) { aviso(`${f.name} no es DXF. Guárdalo como DXF en AutoCAD.`); continue; }
+    $('carga').textContent = `Leyendo ${f.name} (${fmt(f.size / 1048576, 1)} MB)…`;
+    const t = performance.now();
+    try {
+      const m = await api(`obras/${encodeURIComponent(obra.nombre)}/planos?nombre=${encodeURIComponent(f.name)}`, { method: 'POST', body: await f.arrayBuffer() });
+      aviso(`${f.name}: ${fmt(m.entidades, 0)} entidades, ${m.areas_propuestas} áreas propuestas en ${fmt((performance.now() - t) / 1000, 1)} s.`, 6000);
+    } catch (err) { aviso(`${f.name}: ${err.message}`, 8000); }
+  }
+  $('carga').textContent = ''; e.target.value = '';
+  await abrirObra(obra.nombre);
+};
+function pintarPlanos() {
+  $('planos').innerHTML = obra.planos.map((p, i) => `<label><input type="checkbox" data-p="${p.id}" ${visibles[p.id] ? 'checked' : ''}><span class="chip" style="background:${COLORES_PLANO[i % 4]}"></span><span><b>${esc(p.archivo)}</b><br><small style="color:var(--mut)">${fmt(p.entidades, 0)} entidades · ${p.areas_propuestas} áreas · ${fmt(p.segundos, 1)} s</small></span></label>`).join('') || '<small style="color:var(--mut)">Sin planos todavía.</small>';
+  for (const c of $('planos').querySelectorAll('input')) c.onchange = () => { visibles[c.dataset.p] = c.checked; pintarLista(); dibujar(true); };
+}
+
+// ---------- Lista y filtros ----------
+const FILTROS = [['todas', 'Todas'], ['pendiente', 'Pendientes'], ['va', 'Va'], ['por_confirmar', 'Por confirmar'], ['no_va', 'No va']];
+function areasVisibles() {
+  const q = $('buscar').value.trim().toLowerCase();
+  const planosVis = new Set(obra.planos.filter((p) => visibles[p.id]).map((p) => p.archivo));
+  return obra.areas.filter((a) => planosVis.has(a.plano) && (filtro === 'todas' || a.estado === filtro) && (!q || `${a.id} ${a.planta} ${a.nombre}`.toLowerCase().includes(q)));
+}
+function pintarFiltros() {
+  const n = (e) => obra.areas.filter((a) => e === 'todas' || a.estado === e).length;
+  $('filtros').innerHTML = FILTROS.map(([k, t]) => `<button data-f="${k}" aria-pressed="${filtro === k}">${t} ${n(k)}</button>`).join('');
+  for (const b of $('filtros').querySelectorAll('button')) b.onclick = () => { filtro = b.dataset.f; pintarFiltros(); pintarLista(); };
+}
+$('buscar').oninput = () => pintarLista();
+function pintarLista() {
+  const L = areasVisibles();
+  $('lista').innerHTML = L.map((a) => `<div class="it${sel === a.id ? ' sel' : ''}" data-id="${esc(a.id)}"><span class="e" style="background:${EST[a.estado][1]}"></span><span><b>${esc(a.id)}</b> ${esc(a.nombre)}<small>${esc(a.planta)} · ${esc(a.sistema || 'sin sistema')}${a.piezas > 1 ? ' · ×' + a.piezas : ''}</small></span><span class="q">${fmt(a.cantidad)} m²</span></div>`).join('') || '<p style="padding:14px;color:var(--mut)">Nada con este filtro.</p>';
+  for (const d of $('lista').querySelectorAll('.it')) d.onclick = () => seleccionar(d.dataset.id, true);
+}
+function pintarTotales() {
+  const t = {};
+  for (const a of obra.areas) if (a.estado === 'va' || a.estado === 'por_confirmar') {
+    const g = a.estado === 'por_confirmar' ? 'Por confirmar' : ({ base: 'Base', opcional: 'Opcional', por_confirmar: 'Por confirmar' })[a.grupo];
+    const k = `${a.sistema || 'sin sistema'} · ${g}`; t[k] = (t[k] || 0) + a.cantidad;
+  }
+  const pend = obra.areas.filter((a) => a.estado === 'pendiente').length;
+  $('totales').innerHTML = `<h2 style="margin:0 0 4px;font-size:12px;color:var(--mut)">Aprobado (va + por confirmar) · ${pend} pendientes</h2>` + (Object.entries(t).sort().map(([k, v]) => `<div><span>${esc(k)}</span><b>${fmt(v)} m²</b></div>`).join('') || '<small style="color:var(--mut)">Marca áreas con «Va» para ver totales.</small>');
+}
+function pintarTodo() { pintarPlanos(); pintarFiltros(); pintarLista(); pintarTotales(); pintarFicha(); dibujar(true); $('vacio').hidden = !!obra.planos.length; }
+
+// ---------- Ficha ----------
+const areaSel = () => obra && obra.areas.find((a) => a.id === sel);
+function seleccionar(id, centrar) {
+  sel = id; pintarLista(); pintarFicha();
+  const a = areaSel(); if (a && centrar) centrarEn(a);
+  dibujar();
+  const el = $('lista').querySelector(`[data-id="${CSS.escape(id)}"]`); el && el.scrollIntoView({ block: 'nearest' });
+}
+function pintarFicha() {
+  const a = areaSel(), f = $('ficha');
+  if (!a) { f.style.display = 'none'; return; }
+  const sis = obra.reglas.sistemas || {};
+  const opciones = ['', ...Object.keys(sis)].map((k) => `<option value="${esc(k)}" ${a.sistema === k ? 'selected' : ''}>${k ? esc(k + ' · ' + sis[k].nombre) : '— sin sistema —'}</option>`).join('');
+  const difiere = a.cantidad_plano != null && Math.abs(a.cantidad / Math.max(a.piezas, 1) - a.cantidad_plano) > 0.01;
+  f.style.display = 'block';
+  f.innerHTML = `<h3>${esc(a.id)}</h3><div class="calc">${esc(a.origen)}</div>
+    <div class="cant">${fmt(a.cantidad)} m²</div>
+    <div class="calc">(${fmt(a.area)} m²${a.descuento ? ' − ' + fmt(a.descuento) + ' m² de áreas interiores' : ''} + ${fmt(a.perimetro_muro)} m × ${fmt(a.altura)} m)${a.piezas > 1 ? ' × ' + a.piezas + ' niveles' : ''}</div>
+    ${a.cantidad_plano != null ? `<div class="calc" ${difiere ? 'style="color:var(--conf);font-weight:600"' : ''}>Etiqueta en el plano: ${fmt(a.cantidad_plano)} m² por nivel${difiere ? ' (difiere)' : ''}</div>` : ''}
+    <div class="est"><button class="va" data-e="va" aria-pressed="${a.estado === 'va'}">Va</button><button class="no" data-e="no_va" aria-pressed="${a.estado === 'no_va'}">No va</button><button class="cf" data-e="por_confirmar" aria-pressed="${a.estado === 'por_confirmar'}">Por confirmar</button></div>
+    <label>Nombre del área (lo lee la app; máx. 60)<input data-k="nombre" maxlength="60" value="${esc(a.nombre)}" placeholder="p. ej. Terraza depto A"></label>
+    <label>Nivel / planta<input data-k="planta" maxlength="60" value="${esc(a.planta)}"></label>
+    <label>Sistema<select data-k="sistema">${opciones}</select></label>
+    <label>Grupo<select data-k="grupo">${['base', 'opcional', 'por_confirmar'].map((g) => `<option value="${g}" ${a.grupo === g ? 'selected' : ''}>${({ base: 'Base', opcional: 'Opcional', por_confirmar: 'Por confirmar' })[g]}</option>`).join('')}</select></label>
+    <div class="dos"><label>Altura m<input data-k="altura" type="number" step="0.05" min="0" value="${a.altura}"></label><label>Perím. con muro m<input data-k="perimetro_muro" type="number" step="0.01" min="0" value="${a.perimetro_muro}"></label><label>Niveles<input data-k="piezas" type="number" step="1" min="1" value="${a.piezas}"></label></div>
+    <div class="calc" style="margin-top:4px">Perímetro total ${fmt(a.perimetro)} m. Arrastra los vértices en el plano para corregir el contorno.</div>
+    <label>Nota<textarea data-k="nota" rows="2">${esc(a.nota)}</textarea></label>`;
+  for (const b of f.querySelectorAll('.est button')) b.onclick = () => cambiar(a.id, { estado: a.estado === b.dataset.e ? 'pendiente' : b.dataset.e });
+  for (const i of f.querySelectorAll('[data-k]')) i.onchange = () => cambiar(a.id, { [i.dataset.k]: i.type === 'number' ? Number(i.value) : i.value });
+}
+// El servidor manda las cifras de todas las áreas: mover un contorno puede cambiar el descuento de la que lo contiene.
+function conCifras(d) {
+  const otras = d._otras; delete d._otras;
+  if (otras) for (const a of obra.areas) if (otras[a.id]) [a.descuento, a.area_neta, a.cantidad] = otras[a.id];
+  return d;
+}
+async function cambiar(id, cambios) {
+  try {
+    const d = await api(`obras/${encodeURIComponent(obra.nombre)}/areas/${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify(cambios) });
+    const i = obra.areas.findIndex((a) => a.id === id); obra.areas[i] = conCifras(d);
+    pintarFiltros(); pintarLista(); pintarTotales(); pintarFicha(); dibujar();
+  } catch (e) { aviso(e.message); }
+}
+document.addEventListener('keydown', (e) => {
+  if (!obra || e.target.closest('input,textarea,select')) return;
+  if (trazo) { if (e.key === 'Escape') { trazo = null; $('cv').classList.remove('trazo'); dibujar(); } if (e.key === 'Enter') cerrarTrazo(); return; }
+  const a = areaSel();
+  const mapa = { v: 'va', n: 'no_va', c: 'por_confirmar' };
+  if (a && mapa[e.key.toLowerCase()]) { cambiar(a.id, { estado: mapa[e.key.toLowerCase()] }); e.preventDefault(); return; }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const L = areasVisibles(); if (!L.length) return;
+    let i = L.findIndex((x) => x.id === sel); i = e.key === 'ArrowDown' ? Math.min(L.length - 1, i + 1) : Math.max(0, i - 1);
+    seleccionar(L[i].id, true); e.preventDefault();
+  }
+});
+
+// ---------- Dibujo ----------
+const cv = $('cv'), ctx = cv.getContext('2d');
+let cache = null; // mapa de bits del plano para mover y acercar sin redibujar millones de líneas
+const aPantalla = (x, y) => [view.ox + view.k * x, view.oy - view.k * y];
+const aPlano = (px, py) => [(px - view.ox) / view.k, (view.oy - py) / view.k];
+function encuadrar() {
+  if (!obra || !obra.planos.length) return;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of obra.planos) if (visibles[p.id]) { const c = p.vista || p.caja; x0 = Math.min(x0, c[0]); y0 = Math.min(y0, c[1]); x1 = Math.max(x1, c[2]); y1 = Math.max(y1, c[3]); }
+  if (!isFinite(x0)) return;
+  const r = cv.getBoundingClientRect(), k = Math.min(r.width / (x1 - x0 || 1), r.height / (y1 - y0 || 1)) * 0.94;
+  view = { k, ox: r.width / 2 - k * (x0 + x1) / 2, oy: r.height / 2 + k * (y0 + y1) / 2 }; dibujar(true);
+}
+$('btnEncuadrar').onclick = encuadrar;
+function centrarEn(a) {
+  const xs = a.pts.map((p) => p[0]), ys = a.pts.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const r = cv.getBoundingClientRect(), k = Math.min((r.width - 380) / ((x1 - x0) || 1), r.height / ((y1 - y0) || 1)) * 0.5;
+  view = { k: Math.min(Math.max(k, view ? view.k : k), k * 3), ox: (r.width - 360) / 2 - k * (x0 + x1) / 2, oy: r.height / 2 + k * (y0 + y1) / 2 };
+  view.k = k; dibujar(true);
+}
+function pintarPlano(w, h, dpr) {
+  const c = document.createElement('canvas'); c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const { k, ox, oy } = view;
+  obra.planos.forEach((p, i) => {
+    if (!visibles[p.id] || !segs[p.id]) return;
+    const s = segs[p.id]; g.beginPath();
+    for (let j = 0; j < s.length; j += 4) {
+      const ax = ox + k * s[j], ay = oy - k * s[j + 1], bx = ox + k * s[j + 2], by = oy - k * s[j + 3];
+      if ((ax < 0 && bx < 0) || (ax > w && bx > w) || (ay < 0 && by < 0) || (ay > h && by > h)) continue;
+      g.moveTo(ax, ay); g.lineTo(bx, by);
+    }
+    g.strokeStyle = COLORES_PLANO[i % 4]; g.globalAlpha = 0.7; g.lineWidth = 0.6; g.stroke();
+  });
+  return { c, k, ox, oy };
+}
+let tRedibujo = null;
+function dibujar(completo) {
+  if (!obra || !view) { ctx.clearRect(0, 0, cv.width, cv.height); return; }
+  const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  if (cv.width !== Math.round(r.width * dpr) || cv.height !== Math.round(r.height * dpr)) { cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); completo = true; }
+  if (completo || !cache) cache = pintarPlano(r.width, r.height, dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, r.width, r.height);
+  const f = view.k / cache.k; // el mapa de bits se mueve/escala mientras llega el redibujo nítido
+  ctx.drawImage(cache.c, view.ox - cache.ox * f, view.oy - cache.oy * f, r.width * f, r.height * f);
+  if (f !== 1 || view.ox !== cache.ox || view.oy !== cache.oy) { clearTimeout(tRedibujo); tRedibujo = setTimeout(() => dibujar(true), 160); }
+  // Áreas
+  const planosVis = new Set(obra.planos.filter((p) => visibles[p.id]).map((p) => p.archivo));
+  const colorSis = (s) => (obra.reglas.sistemas || {})[s]?.color || '#888';
+  for (const a of obra.areas) {
+    if (!planosVis.has(a.plano) || a.estado === 'no_va' && a.id !== sel) continue;
+    ctx.beginPath(); a.pts.forEach(([x, y], i) => { const [px, py] = aPantalla(x, y); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }); ctx.closePath();
+    const c = a.estado === 'por_confirmar' || a.grupo === 'por_confirmar' ? '#c46a00' : colorSis(a.sistema);
+    ctx.globalAlpha = a.estado === 'pendiente' ? 0.12 : 0.28; ctx.fillStyle = c; ctx.fill();
+    ctx.globalAlpha = 1; ctx.lineWidth = a.id === sel ? 2.5 : 1; ctx.strokeStyle = a.id === sel ? '#e0007a' : c;
+    ctx.setLineDash(a.estado === 'pendiente' ? [4, 3] : []); ctx.stroke(); ctx.setLineDash([]);
+    if (view.k > 4) { const [cx, cy] = aPantalla(a.pts.reduce((s, p) => s + p[0], 0) / a.pts.length, a.pts.reduce((s, p) => s + p[1], 0) / a.pts.length); ctx.fillStyle = '#15191d'; ctx.font = '11px Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(a.id, cx, cy); }
+  }
+  const a = areaSel();
+  if (a) for (const [x, y] of a.pts) { const [px, py] = aPantalla(x, y); ctx.fillStyle = '#fff'; ctx.strokeStyle = '#e0007a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(px, py, 5, 0, 7); ctx.fill(); ctx.stroke(); }
+  if (trazo && trazo.pts.length) {
+    ctx.beginPath(); trazo.pts.forEach(([x, y], i) => { const [px, py] = aPantalla(x, y); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+    if (trazo.raton) ctx.lineTo(...aPantalla(...trazo.raton));
+    ctx.strokeStyle = '#e0007a'; ctx.lineWidth = 2; ctx.stroke();
+  }
+  $('info').textContent = `Escala ${fmt(view.k, 1)} px/m`;
+}
+const ro = new ResizeObserver(() => dibujar(true)); ro.observe(cv);
+
+// Imán: el extremo de línea más cercano a menos de 10 px.
+function iman(px, py) {
+  const [x, y] = aPlano(px, py), lim = 10 / view.k; let mejor = null, d2 = lim * lim;
+  for (const p of obra.planos) {
+    if (!visibles[p.id]) continue; const s = segs[p.id];
+    for (let j = 0; j < s.length; j += 2) { const dx = s[j] - x, dy = s[j + 1] - y; if (dx * dx + dy * dy < d2) { d2 = dx * dx + dy * dy; mejor = [s[j], s[j + 1]]; } }
+  }
+  return mejor || [x, y];
+}
+// ---------- Ratón: mover, acercar, seleccionar, arrastrar vértices, trazar ----------
+cv.addEventListener('wheel', (e) => { if (!view) return; e.preventDefault(); const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, f = Math.exp(-e.deltaY * 0.0015); view.ox = mx - (mx - view.ox) * f; view.oy = my - (my - view.oy) * f; view.k *= f; dibujar(); }, { passive: false });
+cv.addEventListener('pointerdown', (e) => {
+  if (!view) return; const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+  cv.setPointerCapture(e.pointerId);
+  if (trazo) { trazo.pts.push(iman(px, py)); dibujar(); return; }
+  if (relleno) { relleno = false; cv.classList.remove('trazo'); rellenarEn(px, py); return; }
+  const a = areaSel();
+  if (a) { const i = a.pts.findIndex(([x, y]) => { const [qx, qy] = aPantalla(x, y); return Math.hypot(qx - px, qy - py) < 8; }); if (i >= 0) { arrastre = { tipo: 'vertice', i, a }; return; } }
+  arrastre = { tipo: 'mover', x: e.clientX, y: e.clientY, movio: false, px, py };
+});
+cv.addEventListener('pointermove', (e) => {
+  if (!view) return; const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+  if (trazo) { trazo.raton = aPlano(px, py); dibujar(); return; }
+  if (!arrastre) return;
+  if (arrastre.tipo === 'mover') { const dx = e.clientX - arrastre.x, dy = e.clientY - arrastre.y; if (Math.abs(dx) + Math.abs(dy) > 2) arrastre.movio = true; view.ox += dx; view.oy += dy; arrastre.x = e.clientX; arrastre.y = e.clientY; dibujar(); }
+  else { arrastre.a.pts[arrastre.i] = aPlano(px, py); dibujar(); }
+});
+cv.addEventListener('pointerup', (e) => {
+  if (!arrastre) return; const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+  if (arrastre.tipo === 'vertice') { arrastre.a.pts[arrastre.i] = iman(px, py); cambiar(arrastre.a.id, { pts: arrastre.a.pts }); }
+  else if (!arrastre.movio) {
+    const [x, y] = aPlano(px, py), planosVis = new Set(obra.planos.filter((p) => visibles[p.id]).map((p) => p.archivo));
+    const dentro = (pts) => { let d = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) d = !d; } return d; };
+    const hits = obra.areas.filter((a) => planosVis.has(a.plano) && dentro(a.pts)).sort((a, b) => a.area - b.area);
+    if (hits.length) seleccionar(hits[0].id, false); else { sel = null; pintarLista(); pintarFicha(); dibujar(); }
+  }
+  arrastre = null;
+});
+cv.addEventListener('dblclick', () => { if (trazo) cerrarTrazo(); });
+// ---------- Clic en el cuarto: toma el contorno cerrado alrededor del clic ----------
+let relleno = false;
+$('btnRellenar').onclick = () => {
+  if (!obra.planos.some((x) => visibles[x.id])) { aviso('Prende un plano primero.'); return; }
+  trazo = null; relleno = true; cv.classList.add('trazo');
+  aviso('Clic dentro del cuarto. Si se «sale» por una puerta, aleja un poco el plano o usa Trazar área.', 6000);
+};
+function rellenarEn(px, py) {
+  const r = cv.getBoundingClientRect(), W = Math.round(r.width), H = Math.round(r.height);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.beginPath();
+  const { k, ox, oy } = view; let pid = null;
+  for (const p of obra.planos) {
+    if (!visibles[p.id] || !segs[p.id]) continue; pid = pid || p.id; const s = segs[p.id];
+    for (let j = 0; j < s.length; j += 4) {
+      const ax = ox + k * s[j], ay = oy - k * s[j + 1], bx = ox + k * s[j + 2], by = oy - k * s[j + 3];
+      if ((ax < 0 && bx < 0) || (ax > W && bx > W) || (ay < 0 && by < 0) || (ay > H && by > H)) continue;
+      g.moveTo(ax, ay); g.lineTo(bx, by);
+    }
+  }
+  g.strokeStyle = '#000'; g.lineWidth = 2; g.stroke();
+  const img = g.getImageData(0, 0, W, H).data, libre = (i) => img[i * 4] > 200;
+  const x0 = Math.round(px), y0 = Math.round(py);
+  if (!libre(y0 * W + x0)) { aviso('Ese clic cayó sobre una línea; da clic en el piso del cuarto.'); return; }
+  // Relleno por inundación (4 vecinos). Si toca la orilla de la pantalla, el cuarto no está cerrado.
+  const m = new Uint8Array(W * H), pila = [y0 * W + x0]; m[pila[0]] = 1; let n = 0;
+  while (pila.length) {
+    const i = pila.pop(), x = i % W, y = (i - x) / W; n++;
+    if (x === 0 || y === 0 || x === W - 1 || y === H - 1) { aviso('El cuarto no está cerrado en pantalla (se sale por una puerta o hueco). Aleja un poco el plano o usa Trazar área.', 7000); return; }
+    for (const j of [i - 1, i + 1, i - W, i + W]) if (!m[j] && libre(j)) { m[j] = 1; pila.push(j); }
+  }
+  if (n < 30) { aviso('Ese espacio es demasiado chico; acércate.'); return; }
+  cerrarHuecos(m, W, H, 3); // líneas sueltas que entran al cuarto (canceles, muros bajos) no le quitan área
+  // Contorno exterior (seguimiento de Moore) y simplificación (Douglas-Peucker, 1.5 px).
+  let s0 = 0; while (!m[s0]) s0++;
+  const D = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+  const dirDe = (dx, dy) => D.findIndex(([a, b]) => a === dx && b === dy);
+  const cont = [[s0 % W, (s0 - s0 % W) / W]]; let cur = cont[0], b = 4;
+  for (let paso = 0; paso < 400000; paso++) {
+    let hallado = false;
+    for (let t = 1; t <= 8; t++) {
+      const d = (b + t) % 8, nx = cur[0] + D[d][0], ny = cur[1] + D[d][1];
+      if (nx >= 0 && ny >= 0 && nx < W && ny < H && m[ny * W + nx]) {
+        const pd = (b + t - 1) % 8, qx = cur[0] + D[pd][0], qy = cur[1] + D[pd][1];
+        b = dirDe(qx - nx, qy - ny); cur = [nx, ny]; hallado = true; break;
+      }
+    }
+    if (!hallado || (cur[0] === cont[0][0] && cur[1] === cont[0][1])) break;
+    cont.push(cur);
+  }
+  const rdp = (pts, tol) => {
+    if (pts.length < 3) return pts;
+    const [ax, ay] = pts[0], [bx, by] = pts[pts.length - 1], L = Math.hypot(bx - ax, by - ay) || 1;
+    let dm = 0, im = 0;
+    for (let i = 1; i < pts.length - 1; i++) { const d = Math.abs((bx - ax) * (ay - pts[i][1]) - (ax - pts[i][0]) * (by - ay)) / L; if (d > dm) { dm = d; im = i; } }
+    return dm > tol ? [...rdp(pts.slice(0, im + 1), tol).slice(0, -1), ...rdp(pts.slice(im), tol)] : [pts[0], pts[pts.length - 1]];
+  };
+  let lejos = 0, dl = 0; cont.forEach(([x, y], i) => { const d = Math.hypot(x - cont[0][0], y - cont[0][1]); if (d > dl) { dl = d; lejos = i; } });
+  const simple = [...rdp(cont.slice(0, lejos + 1), 1.5).slice(0, -1), ...rdp([...cont.slice(lejos), cont[0]], 1.5).slice(0, -1)];
+  if (simple.length < 3) { aviso('No se pudo leer el contorno; usa Trazar área.'); return; }
+  // Cada esquina se pega al extremo de línea más cercano (imán) para quedar en la medida del plano.
+  const limpio = limpiar(simple.map(([x, y]) => iman(x + 0.5, y + 0.5)), 0.5 / view.k);
+  if (limpio.length < 3) { aviso('No se pudo leer el contorno; usa Trazar área.'); return; }
+  crearArea(pid, limpio);
+}
+// «Cierre» morfológico (dilatar y luego erosionar R px) dentro de la caja del relleno.
+function cerrarHuecos(m, W, H, R) {
+  let x0 = W, y0 = H, x1 = 0, y1 = 0;
+  for (let i = 0; i < m.length; i++) if (m[i]) { const x = i % W, y = (i - x) / W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  x0 = Math.max(0, x0 - R); y0 = Math.max(0, y0 - R); x1 = Math.min(W - 1, x1 + R); y1 = Math.min(H - 1, y1 + R);
+  const pasada = (src, dil) => {
+    const a = new Uint8Array(src.length), b = new Uint8Array(src.length);
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      let v = dil ? 0 : 1; for (let d = -R; d <= R; d++) { const xx = x + d; const s = xx < x0 || xx > x1 ? 0 : src[y * W + xx]; if (dil ? s : !s) { v = dil ? 1 : 0; break; } } a[y * W + x] = v;
+    }
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      let v = dil ? 0 : 1; for (let d = -R; d <= R; d++) { const yy = y + d; const s = yy < y0 || yy > y1 ? 0 : a[yy * W + x]; if (dil ? s : !s) { v = dil ? 1 : 0; break; } } b[y * W + x] = v;
+    }
+    return b;
+  };
+  const c = pasada(pasada(m, true), false);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) m[y * W + x] = c[y * W + x] | m[y * W + x];
+}
+// Quita puntos repetidos, puntos en línea recta y «antenas» (una línea que entra al cuarto y regresa).
+function limpiar(pts, tol) {
+  let p = pts.slice(), cambio = true;
+  while (cambio && p.length > 3) {
+    cambio = false;
+    for (let i = 0; i < p.length && p.length > 3; i++) {
+      const a = p[(i + p.length - 1) % p.length], b = p[i], c = p[(i + 1) % p.length];
+      const abx = b[0] - a[0], aby = b[1] - a[1], bcx = c[0] - b[0], bcy = c[1] - b[1];
+      const lab = Math.hypot(abx, aby), lbc = Math.hypot(bcx, bcy);
+      const cruz = Math.abs(abx * bcy - aby * bcx), punto = abx * bcx + aby * bcy;
+      if (lab < tol || lbc < tol || cruz / (lab * lbc) < 0.02 || (punto < 0 && cruz / (lab * lbc) < 0.25)) { p.splice(i, 1); cambio = true; i--; }
+    }
+  }
+  return p;
+}
+document.addEventListener('keydown', (e) => {
+  if (!obra || e.target.closest('input,textarea,select') || trazo) return;
+  if (e.key === 'r' || e.key === 'R') $('btnRellenar').click();
+  if (e.key === 't' || e.key === 'T') $('btnTrazar').click();
+});
+$('btnTrazar').onclick = () => {
+  const p = obra.planos.find((x) => visibles[x.id]); if (!p) { aviso('Prende un plano primero.'); return; }
+  trazo = { pts: [], plano: p.id }; $('cv').classList.add('trazo'); aviso('Clic en cada esquina (se pega a las líneas). Enter o doble clic para cerrar; Esc cancela.', 6000);
+};
+async function cerrarTrazo() {
+  const t = trazo; trazo = null; $('cv').classList.remove('trazo');
+  // el doble clic agrega dos puntos repetidos al final: se quitan
+  const pts = t.pts.filter((p, i, arr) => i === 0 || Math.hypot(p[0] - arr[i - 1][0], p[1] - arr[i - 1][1]) > 1e-6);
+  if (pts.length < 3) { aviso('Hacen falta al menos 3 esquinas.'); dibujar(); return; }
+  crearArea(t.plano, pts);
+}
+async function crearArea(pid, pts) {
+  const p = obra.planos.find((x) => x.id === pid);
+  const cx = pts.reduce((s, q) => s + q[0], 0) / pts.length;
+  const tit = (p.titulos || []).slice().sort((a, b) => Math.abs(a.x - cx) - Math.abs(b.x - cx))[0];
+  try {
+    const d = await api(`obras/${encodeURIComponent(obra.nombre)}/areas`, { method: 'POST', body: JSON.stringify({ plano: pid, pts, planta: tit ? tit.texto : 'Planta', sistema: Object.keys(obra.reglas.sistemas || {})[0] || '' }) });
+    obra.areas.push(conCifras(d)); pintarFiltros(); seleccionar(d.id, false); pintarTotales();
+    aviso(`${d.id} agregada: ${fmt(d.area)} m² de piso. Revisa el contorno, el sistema y la altura.`, 4000);
+  } catch (e) { aviso(e.message); }
+}
+
+// ---------- Exportar ----------
+$('btnExportar').onclick = async () => {
+  $('btnExportar').disabled = true; aviso('Exportando…', 20000);
+  try {
+    const d = await api(`obras/${encodeURIComponent(obra.nombre)}/exportar`, { method: 'POST' });
+    $('msg').style.display = 'none';
+    $('expCaja').innerHTML = d.errores.length
+      ? `<h3 class="err">No se exportó: hay que corregir</h3><ul>${d.errores.slice(0, 30).map((e) => `<li>${esc(e)}</li>`).join('')}</ul><button id="cerrarExp">Cerrar</button>`
+      : `<h3>Listo: ${d.filas} partidas</h3><p>El CSV ya pasó las mismas reglas que revisa la app al importar.</p><div class="tot">${Object.entries(d.totales).map(([k, v]) => `<div><span>${esc(k)}</span><b>${fmt(v)} m²</b></div>`).join('')}</div><p><b>Archivos</b> (en ${esc(d.carpeta)}):</p><ul>${d.archivos.map((a) => `<li>${esc(a)}</li>`).join('')}</ul><div class="fila"><button class="pri" id="abrirCarpeta">Abrir la carpeta</button><button id="cerrarExp">Cerrar</button></div>`;
+    $('exp').style.display = 'grid';
+    $('cerrarExp').onclick = () => $('exp').style.display = 'none';
+    if ($('abrirCarpeta')) $('abrirCarpeta').onclick = () => api(`obras/${encodeURIComponent(obra.nombre)}/abrir-carpeta`, { method: 'POST' });
+  } catch (e) { aviso(e.message, 8000); }
+  $('btnExportar').disabled = false;
+};
+cargarObras().catch((e) => aviso(e.message));
+// Solo lectura, para las pruebas de navegador.
+window.__sq = { get obra() { return obra; }, get view() { return view; } };
+}
+</script>
+</body>
+</html>

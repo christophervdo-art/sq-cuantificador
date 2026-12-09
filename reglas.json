@@ -1,0 +1,48 @@
+{
+  "_nota": "Valores por defecto. Cada obra guarda su copia en obra.json y se puede cambiar ahí o en la pantalla.",
+  "capas_medidas": [
+    "SQ-IMPER-MEDIDO",
+    "SQ_IMPER",
+    "SQ-AREA-IMPER"
+  ],
+  "capas_candidatas": [
+    "IMPER",
+    "A- Medición",
+    "A-DETL-GENF"
+  ],
+  "area_minima_m2": 0.25,
+  "sistema_por_color": {
+    "4": "SIS-015",
+    "6": "SIS-014",
+    "200": "SIS-008",
+    "40": ""
+  },
+  "grupo_por_color": {
+    "40": "por_confirmar"
+  },
+  "sistemas": {
+    "SIS-015": {
+      "nombre": "Cementicio AplicaTEC PCC",
+      "color": "#2f7de1",
+      "altura": 0.1
+    },
+    "SIS-008": {
+      "nombre": "Vehicular PUA + PU",
+      "color": "#8e44ad",
+      "altura": 0.1
+    },
+    "SIS-014": {
+      "nombre": "SBS Edilpol (azoteas)",
+      "color": "#2e9e5b",
+      "altura": 0.3
+    }
+  },
+  "alturas": {
+    "zoclo": 0.1,
+    "pretil": 0.3,
+    "regadera": 1.8,
+    "cuarto_maquinas": 0.4
+  },
+  "elaboro": "Christopher",
+  "_colores": "Colores ACI de la capa SQ-IMPER-MEDIDO usados en BSL/LH02: 4 cian = cementicio, 6 magenta = SBS, 200 morado = vehicular, 40 naranja = Por confirmar."
+}

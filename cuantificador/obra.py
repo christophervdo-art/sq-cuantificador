@@ -1,0 +1,286 @@
+"""Una obra = carpeta con sus planos (copias), la revisión de cada área y las exportaciones.
+
+Documentos\\Cuantificador SQ\\obras\\<obra>\\
+    obra.json            datos de la obra, reglas y áreas con su estado (la revisión)
+    planos\\             copias de los DXF (el original del cliente nunca se toca)
+    cache\\              líneas para dibujar, por plano
+    exportaciones\\      CSV para la app, DXF marcado y Excel
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import threading
+import time
+from array import array
+from pathlib import Path
+
+from . import areas as A
+from . import exportar, lector
+
+def _documentos() -> Path:
+    """Carpeta Documentos real del usuario (en Windows puede estar movida a OneDrive)."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class GUID(ctypes.Structure):
+                _fields_ = [("a", wintypes.DWORD), ("b", wintypes.WORD), ("c", wintypes.WORD), ("d", ctypes.c_ubyte * 8)]
+
+            # FOLDERID_Documents {FDD39AD0-238F-46AF-ADB4-6C85480369C7}
+            fid = GUID(0xFDD39AD0, 0x238F, 0x46AF, (ctypes.c_ubyte * 8)(0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7))
+            ruta = ctypes.c_wchar_p()
+            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(fid), 0, None, ctypes.byref(ruta)) == 0:
+                valor = ruta.value
+                ctypes.windll.ole32.CoTaskMemFree(ruta)
+                if valor:
+                    return Path(valor)
+        except Exception:  # noqa: BLE001 (si falla, la carpeta de siempre)
+            pass
+    return Path.home() / "Documents"
+
+
+RAIZ = Path(os.environ.get("CUANTIFICADOR_OBRAS") or _documentos() / "Cuantificador SQ" / "obras")
+REGLAS_BASE = Path(__file__).resolve().parent.parent / "reglas.json"
+_candado = threading.Lock()
+
+
+def slug(texto: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9áéíóúñÁÉÍÓÚÑ _-]", "", texto).strip()
+    s = re.sub(r"\s+", " ", s)[:60]
+    if not s or s in (".", ".."):
+        raise ValueError("Nombre de obra no válido.")
+    return s
+
+
+def carpeta(nombre: str) -> Path:
+    c = (RAIZ / slug(nombre)).resolve()
+    if RAIZ.resolve() not in c.parents:
+        raise ValueError("Ruta fuera de la carpeta de obras.")
+    return c
+
+
+def listar() -> list[dict]:
+    RAIZ.mkdir(parents=True, exist_ok=True)
+    salida = []
+    for d in sorted(RAIZ.iterdir()):
+        f = d / "obra.json"
+        if f.is_file():
+            o = json.loads(f.read_text("utf-8"))
+            salida.append({"nombre": o["nombre"], "proyecto": o.get("proyecto", ""), "planos": len(o["planos"]),
+                           "areas": len(o["areas"]), "modificada": f.stat().st_mtime})
+    return salida
+
+
+def crear(nombre: str, proyecto: str = "", prefijo: str = "") -> dict:
+    c = carpeta(nombre)
+    if (c / "obra.json").exists():
+        raise ValueError("Ya existe una obra con ese nombre.")
+    for sub in ("planos", "cache", "exportaciones"):
+        (c / sub).mkdir(parents=True, exist_ok=True)
+    reglas = json.loads(REGLAS_BASE.read_text("utf-8"))
+    o = {"nombre": slug(nombre), "proyecto": proyecto or nombre, "prefijo": (prefijo or re.sub(r"[^A-Z0-9]", "", slug(nombre).upper())[:4] or "SQ"),
+         "folio": "", "elaboro": reglas.get("elaboro", ""), "reglas": reglas, "planos": [], "areas": [], "siguiente": 1,
+         "creada": time.strftime("%Y-%m-%d %H:%M")}
+    guardar(o)
+    return o
+
+
+def cargar(nombre: str) -> dict:
+    return json.loads((carpeta(nombre) / "obra.json").read_text("utf-8"))
+
+
+def guardar(o: dict) -> None:
+    c = carpeta(o["nombre"])
+    with _candado:
+        tmp = c / "obra.json.tmp"
+        tmp.write_text(json.dumps(o, ensure_ascii=False, indent=1), "utf-8")
+        os.replace(tmp, c / "obra.json")
+
+
+def _area_obj(d: dict) -> A.Area:
+    campos = {k: v for k, v in d.items() if k in A.Area.__dataclass_fields__}
+    return A.Area(**campos)
+
+
+def areas_de(o: dict) -> list[A.Area]:
+    return [_area_obj(d) for d in o["areas"]]
+
+
+def _validar_pts(pts) -> list[list[float]]:
+    try:
+        limpio = [[float(x), float(y)] for x, y in pts]
+    except (TypeError, ValueError):
+        raise ValueError("Contorno no válido.") from None
+    if not 3 <= len(limpio) <= 5000 or not all(abs(c) < 1e9 for q in limpio for c in q):
+        raise ValueError("Contorno no válido.")
+    return limpio
+
+
+def _siguiente(o: dict) -> int:
+    patron = re.compile(rf"^{re.escape(o['prefijo'])}-(\d+)")
+    usados = [int(m.group(1)) for a in o["areas"] if (m := patron.match(a["id"]))]
+    return max([o.get("siguiente", 1) - 1, *usados]) + 1
+
+
+def _cifras(o: dict) -> dict:
+    return {d["id"]: [d.get("descuento", 0), d.get("area_neta", d["area"]), d["cantidad"]] for d in o["areas"]}
+
+
+def _rehacer_descuentos(o: dict) -> None:
+    """Después de mover vértices, trazar o marcar No va: se recalcula qué áreas quedan dentro de otras."""
+    lista = areas_de(o)
+    A.descontar_interiores(lista)
+    for d, a in zip(o["areas"], lista):
+        d["descuento"], d["area_neta"], d["cantidad"] = a.descuento, a.area_neta, a.cantidad
+
+
+def agregar_plano(nombre_obra: str, nombre_archivo: str, datos: bytes) -> dict:
+    o = cargar(nombre_obra)
+    c = carpeta(nombre_obra)
+    base = Path(nombre_archivo).name
+    if not base.lower().endswith(".dxf"):
+        raise ValueError("Solo se aceptan planos DXF (guárdalo como DXF en AutoCAD).")
+    if any(p["archivo"] == base for p in o["planos"]):
+        raise ValueError("Ese plano ya está en la obra.")
+    destino = c / "planos" / base
+    destino.write_bytes(datos)
+    t = time.time()
+    try:
+        plano = lector.leer(str(destino), base)
+    except Exception as e:  # noqa: BLE001 (DXF dañado o de otro programa)
+        destino.unlink(missing_ok=True)
+        raise ValueError(f"No se pudo leer el DXF ({type(e).__name__}). Vuelve a guardarlo como DXF en AutoCAD.") from e
+    seg_t = time.time() - t
+    pid = f"p{len(o['planos']) + 1}"
+    (c / "cache" / f"{pid}.bin").write_bytes(plano.seg.tobytes())
+    # Las propuestas nuevas se numeran después de cualquier ID ya usado (en la obra o en las etiquetas del plano).
+    nuevas = A.proponer(plano, o["reglas"], o["prefijo"], _siguiente(o))
+    existentes = {a["id"] for a in o["areas"]}
+    for a in nuevas:
+        if a.id in existentes:  # mismo ID en otro plano (p. ej. original y medido): se renombra
+            a.id = f"{a.id}-{pid}"
+        o["areas"].append(a.a_dict())
+    o["siguiente"] = _siguiente(o)
+    meta = {"id": pid, "archivo": base, "mb": round(len(datos) / 1048576, 2), "entidades": plano.entidades,
+            "capas": plano.capas[:400], "caja": plano.caja, "vista": _vista(plano), "segmentos": len(plano.seg) // 4,
+            "titulos": [{"texto": t.texto, "x": t.x, "y": t.y, "niveles": lector.niveles_de(t.texto)} for t in lector.titulos_de_planta(plano)],
+            "areas_propuestas": len(nuevas), "segundos": round(seg_t, 1), "version_dxf": plano.version, "unidades": plano.unidades}
+    o["planos"].append(meta)
+    guardar(o)
+    return meta
+
+
+def _vista(plano) -> list[float]:
+    """Encuadre sin los puntos sueltos lejanos (0.5 % a 99.5 % de los extremos de línea)."""
+    import numpy as np  # viene con ezdxf
+
+    s = np.frombuffer(bytes(plano.seg), dtype=np.float32).reshape(-1, 2) if len(plano.seg) else None
+    if s is None or len(s) < 10:
+        return list(plano.caja)
+    x0, x1 = np.percentile(s[:, 0], [0.5, 99.5]); y0, y1 = np.percentile(s[:, 1], [0.5, 99.5])
+    return [round(float(v), 3) for v in (x0, y0, x1, y1)]
+
+
+def segmentos(nombre_obra: str, pid: str) -> bytes:
+    if not re.fullmatch(r"p\d+", pid):
+        raise ValueError("Plano no válido.")
+    return (carpeta(nombre_obra) / "cache" / f"{pid}.bin").read_bytes()
+
+
+EDITABLES = {"nombre", "planta", "sistema", "grupo", "altura", "piezas", "estado", "nota", "perimetro_muro", "pts"}
+
+
+def actualizar_area(nombre_obra: str, ident: str, cambios: dict) -> dict:
+    o = cargar(nombre_obra)
+    for d in o["areas"]:
+        if d["id"] == ident:
+            antes = {k: d.get(k) for k in cambios if k in EDITABLES}
+            for k, v in cambios.items():
+                if k not in EDITABLES:
+                    continue
+                if k == "estado" and v not in A.ESTADOS:
+                    raise ValueError("Estado no válido.")
+                if k == "grupo" and v not in A.GRUPOS:
+                    raise ValueError("Grupo no válido.")
+                if k in ("altura", "perimetro_muro"):
+                    v = max(0.0, float(v))
+                if k == "piezas":
+                    v = max(1, int(v))
+                if k in ("nombre", "planta", "nota"):
+                    v = str(v)[:300]
+                if k == "pts":
+                    v = _validar_pts(v)
+                d[k] = v
+            a = _area_obj(d)
+            if "pts" in cambios:
+                viejo_per = d.get("perimetro") or 0
+                A.recalcular(a)
+                d["area"], d["perimetro"] = a.area, a.perimetro
+                if "perimetro_muro" not in cambios and abs((d.get("perimetro_muro") or 0) - viejo_per) < 1e-6:
+                    d["perimetro_muro"] = a.perimetro
+                a = _area_obj(d)
+            d["cantidad"] = a.cantidad
+            if "pts" in cambios or "estado" in cambios:
+                _rehacer_descuentos(o)
+            d.setdefault("historial", []).append({"cuando": time.strftime("%Y-%m-%d %H:%M"), "antes": antes})
+            d["historial"] = d["historial"][-20:]
+            guardar(o)
+            return {**d, "_otras": _cifras(o)}
+    raise KeyError(ident)
+
+
+def nueva_area(nombre_obra: str, pid: str, pts: list, planta: str, sistema: str) -> dict:
+    o = cargar(nombre_obra)
+    plano = next(p for p in o["planos"] if p["id"] == pid)
+    o["siguiente"] = _siguiente(o)
+    ident = f"{o['prefijo']}-{o['siguiente']:03d}"
+    o["siguiente"] += 1
+    sis = o["reglas"].get("sistemas", {})
+    a = A.Area(id=ident, plano=plano["archivo"], planta=planta[:60], nombre="", sistema=sistema, grupo="base",
+               pts=_validar_pts(pts), area=0, perimetro=0, perimetro_muro=0,
+               altura=sis.get(sistema, {}).get("altura", 0.10), piezas=lector.niveles_de(planta),
+               origen=f"{plano['archivo']} · trazo manual", estado="va", manual=True)
+    A.recalcular(a)
+    a.perimetro_muro = a.perimetro
+    o["areas"].append(a.a_dict())
+    _rehacer_descuentos(o)
+    guardar(o)
+    return {**o["areas"][-1], "_otras": _cifras(o)}
+
+
+def exportar_todo(nombre_obra: str) -> dict:
+    o = cargar(nombre_obra)
+    c = carpeta(nombre_obra)
+    lista = areas_de(o)
+    filas = exportar.filas_csv(lista, o)
+    errores = exportar.validar(filas)
+    marca = time.strftime("%Y%m%d-%H%M")
+    salida = c / "exportaciones"
+    salida.mkdir(exist_ok=True)
+    archivos = []
+    if not errores:
+        f = salida / f"{marca} {o['nombre']} carga-app-medidas.csv"
+        f.write_text(exportar.csv_texto(filas), "utf-8", newline="")
+        archivos.append(f.name)
+        x = salida / f"{marca} {o['nombre']} cuantificacion.xlsx"
+        exportar.excel(str(x), lista, o)
+        archivos.append(x.name)
+        for p in o["planos"]:
+            if any(a.plano == p["archivo"] for a in exportar.exportables(lista)):
+                d = salida / f"{marca} {Path(p['archivo']).stem}_SQ-MEDIDO.dxf"
+                exportar.dxf_marcado(str(c / "planos" / p["archivo"]), str(d), lista, p["archivo"])
+                archivos.append(d.name)
+    totales: dict[str, float] = {}
+    for a in exportar.exportables(lista):
+        g = "por_confirmar" if a.estado == "por_confirmar" else a.grupo
+        k = f"{a.sistema or 'sin sistema'} · {exportar.GRUPO_TEXTO[g]}"
+        totales[k] = round(totales.get(k, 0) + a.cantidad, 2)
+    return {"errores": errores, "archivos": archivos, "filas": len(filas), "totales": totales, "carpeta": str(salida)}
+
+
+def borrar_plano_copia(nombre_obra: str) -> None:  # utilidad de pruebas
+    shutil.rmtree(carpeta(nombre_obra), ignore_errors=True)

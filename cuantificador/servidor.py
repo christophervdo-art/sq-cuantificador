@@ -1,0 +1,179 @@
+"""Servidor local de la herramienta: solo escucha en 127.0.0.1 y solo responde a su propia pantalla.
+
+- Cada arranque genera una llave al azar que va dentro de la pantalla; toda llamada a /api la exige
+  (otra página abierta en el navegador no puede usar la herramienta).
+- Revisa el encabezado Host para evitar ataques de "DNS rebinding".
+- Solo lee y escribe dentro de la carpeta de obras.
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import sys
+import threading
+import traceback
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+from . import __version__
+from . import obra as O
+
+WEB = Path(__file__).resolve().parent / "web"
+PUERTO = int(os.environ.get("CUANTIFICADOR_PUERTO", "8765"))
+LLAVE = secrets.token_urlsafe(24)
+MAX_DXF = 200 * 1024 * 1024
+
+
+class Manejador(BaseHTTPRequestHandler):
+    server_version = "CuantificadorSQ"
+
+    def log_message(self, fmt, *args):  # silencioso
+        pass
+
+    def _host_ok(self) -> bool:
+        p = self.server.server_address[1]
+        return self.headers.get("Host", "") in (f"127.0.0.1:{p}", f"localhost:{p}")
+
+    def _enviar(self, codigo: int, cuerpo: bytes, tipo: str) -> None:
+        self.send_response(codigo)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(cuerpo)
+
+    def _json(self, datos, codigo: int = 200) -> None:
+        self._enviar(codigo, json.dumps(datos, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+    def _error(self, codigo: int, mensaje: str) -> None:
+        self._json({"error": mensaje}, codigo)
+
+    def _cuerpo(self, maximo: int = 5 * 1024 * 1024) -> bytes:
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > maximo:
+            raise ValueError("Archivo demasiado grande.")
+        return self.rfile.read(n)
+
+    def _api_ok(self) -> bool:
+        if not self._host_ok():
+            self._error(403, "Host no permitido.")
+            return False
+        if not secrets.compare_digest(self.headers.get("X-Llave", ""), LLAVE):
+            self._error(403, "Llave no válida: vuelve a abrir la herramienta.")
+            return False
+        return True
+
+    def do_GET(self):
+        if not self._host_ok():
+            return self._error(403, "Host no permitido.")
+        u = urlparse(self.path)
+        partes = [unquote(p) for p in u.path.strip("/").split("/") if p]
+        try:
+            if not partes or partes == ["index.html"]:
+                html = (WEB / "index.html").read_text("utf-8").replace("__LLAVE__", LLAVE).replace("__VERSION__", __version__)
+                return self._enviar(200, html.encode("utf-8"), "text/html; charset=utf-8")
+            if partes[0] != "api" or not self._api_ok():
+                return None if partes[0] == "api" else self._error(404, "No existe.")
+            if partes[1:] == ["obras"]:
+                return self._json({"obras": O.listar(), "version": __version__, "raiz": str(O.RAIZ)})
+            if len(partes) == 3 and partes[1] == "obras":
+                return self._json(O.cargar(partes[2]))
+            if len(partes) == 5 and partes[1] == "obras" and partes[3] == "seg":
+                return self._enviar(200, O.segmentos(partes[2], partes[4]), "application/octet-stream")
+            return self._error(404, "No existe.")
+        except FileNotFoundError:
+            return self._error(404, "No existe.")
+        except (ValueError, KeyError) as e:
+            return self._error(400, str(e))
+        except Exception:
+            traceback.print_exc()
+            return self._error(500, "Error interno; revisa la ventana negra.")
+
+    def do_POST(self):
+        if not self._api_ok():
+            return None
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+        partes = [unquote(p) for p in u.path.strip("/").split("/") if p]
+        try:
+            if partes == ["api", "obras"]:
+                d = json.loads(self._cuerpo() or b"{}")
+                return self._json(O.crear(d.get("nombre", ""), d.get("proyecto", ""), d.get("prefijo", "")))
+            if len(partes) == 4 and partes[:2] == ["api", "obras"] and partes[3] == "planos":
+                datos = self._cuerpo(MAX_DXF)
+                return self._json(O.agregar_plano(partes[2], q.get("nombre", ["plano.dxf"])[0], datos))
+            if len(partes) == 4 and partes[:2] == ["api", "obras"] and partes[3] == "areas":
+                d = json.loads(self._cuerpo())
+                return self._json(O.nueva_area(partes[2], d["plano"], d["pts"], d.get("planta", ""), d.get("sistema", "")))
+            if len(partes) == 5 and partes[:2] == ["api", "obras"] and partes[3] == "areas":
+                return self._json(O.actualizar_area(partes[2], partes[4], json.loads(self._cuerpo())))
+            if len(partes) == 4 and partes[:2] == ["api", "obras"] and partes[3] == "datos":
+                d = json.loads(self._cuerpo())
+                o = O.cargar(partes[2])
+                for k in ("proyecto", "folio", "elaboro"):
+                    if k in d:
+                        o[k] = str(d[k])[:120]
+                O.guardar(o)
+                return self._json({"ok": True})
+            if len(partes) == 4 and partes[:2] == ["api", "obras"] and partes[3] == "exportar":
+                return self._json(O.exportar_todo(partes[2]))
+            if len(partes) == 4 and partes[:2] == ["api", "obras"] and partes[3] == "abrir-carpeta":
+                c = O.carpeta(partes[2]) / "exportaciones"
+                if sys.platform == "win32":
+                    os.startfile(str(c))  # noqa: S606 (abre el Explorador en la carpeta de la obra)
+                return self._json({"carpeta": str(c)})
+            return self._error(404, "No existe.")
+        except FileNotFoundError:
+            return self._error(404, "No existe esa obra.")
+        except KeyError as e:
+            return self._error(404, f"No existe: {e}")
+        except ValueError as e:
+            return self._error(400, str(e))
+        except Exception:
+            traceback.print_exc()
+            return self._error(500, "Error interno; revisa la ventana negra.")
+
+
+def main() -> None:
+    O.RAIZ.mkdir(parents=True, exist_ok=True)
+    srv = None
+    for puerto in range(PUERTO, PUERTO + 10):
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", puerto), Manejador)
+            break
+        except OSError:
+            # ¿Ya está abierta la herramienta en ese puerto? Entonces solo se abre el navegador.
+            try:
+                import urllib.request
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{puerto}/", timeout=2) as r:
+                    if b"Cuantificador SQ" in r.read(4000):
+                        print("La herramienta ya estaba abierta; se abre en el navegador.")
+                        webbrowser.open(f"http://127.0.0.1:{puerto}/")
+                        return
+            except Exception:  # noqa: BLE001
+                pass
+    if srv is None:
+        print("No se encontró un puerto libre (8765-8774). Cierra otras ventanas del Cuantificador y vuelve a abrirlo.")
+        input("Enter para cerrar…")
+        return
+    url = f"http://127.0.0.1:{srv.server_address[1]}/"
+    print(f"Cuantificador SQ {__version__} listo en {url}")
+    print(f"Obras en: {O.RAIZ}")
+    print("Para cerrar la herramienta, cierra esta ventana.")
+    if os.environ.get("CUANTIFICADOR_SIN_NAVEGADOR") != "1":
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,199 @@
+"""Pruebas del Cuantificador SQ.
+
+    python -m unittest discover -s pruebas -v
+
+Las pruebas sintéticas arman un DXF de juguete y no necesitan planos de clientes.
+Los casos dorados (BSL, LH02) solo corren si existen los planos en insumos/ (fuera de git):
+    insumos/bsl/medido.dxf   (2026-12-03h BSL ... _SQ-MEDIDO.dxf)
+    insumos/lh02/medido.dxf  (LH02-AR-04 ... _SQ-MEDIDO.dxf)
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[1]
+TMP = Path(tempfile.mkdtemp(prefix="cuantificador-pruebas-"))
+os.environ["CUANTIFICADOR_OBRAS"] = str(TMP / "obras")
+
+import ezdxf  # noqa: E402
+
+from cuantificador import areas as A  # noqa: E402
+from cuantificador import exportar, lector  # noqa: E402
+from cuantificador import obra as O  # noqa: E402
+
+REGLAS = json.loads((RAIZ / "reglas.json").read_text("utf-8"))
+
+
+def dxf_juguete(ruta: Path) -> None:
+    """Dos plantas en fila: 'PLANTA BAJA' y 'PLANTA TIPO NIVEL 5-8'.
+    - Azotea medida 10×8 con etiqueta T-001 (SBS, color 6) y un cuarto interior 2×2 medido T-002.
+    - Baño en capa candidata IMPER (3×2) sin etiqueta → propuesta nueva.
+    - Pasillo medido color 4 en la planta tipo (4 niveles) con etiqueta T-003.
+    """
+    d = ezdxf.new("R2018")
+    d.header["$INSUNITS"] = 6
+    m = d.modelspace()
+    for capa in ("SQ-IMPER-MEDIDO", "IMPER", "A-MUROS", "A-TEXTO"):
+        d.layers.add(capa)
+    m.add_text("PLANTA BAJA", height=0.65, dxfattribs={"layer": "A-TEXTO", "insert": (5, -3)})
+    m.add_text("PLANTA TIPO NIVEL 5-8", height=0.65, dxfattribs={"layer": "A-TEXTO", "insert": (45, -3)})
+    m.add_text("cocina", height=0.2, dxfattribs={"layer": "A-TEXTO", "insert": (2, 2)})
+    # azotea 10×8 = 80 m², perímetro 36; etiqueta 80 − 4 + 36×0.30 = 86.8
+    m.add_lwpolyline([(0, 0), (10, 0), (10, 8), (0, 8)], close=True, dxfattribs={"layer": "SQ-IMPER-MEDIDO", "color": 6})
+    m.add_text("T-001 86.80m2", height=0.3, dxfattribs={"layer": "SQ-IMPER-MEDIDO", "insert": (1, 6)})
+    # cuarto interior 2×2 = 4, perímetro 8; 4 + 8×0.30 = 6.40
+    m.add_lwpolyline([(4, 3), (6, 3), (6, 5), (4, 5)], close=True, dxfattribs={"layer": "SQ-IMPER-MEDIDO", "color": 6})
+    m.add_text("T-002 6.40m2", height=0.3, dxfattribs={"layer": "SQ-IMPER-MEDIDO", "insert": (4.2, 4)})
+    # baño candidato 3×2
+    m.add_lwpolyline([(20, 0), (23, 0), (23, 2), (20, 2)], close=True, dxfattribs={"layer": "IMPER", "color": 256})
+    # pasillo planta tipo 10×1.2 = 12, perímetro 22.4; 12 + 2.24 = 14.24 por nivel
+    m.add_lwpolyline([(40, 0), (50, 0), (50, 1.2), (40, 1.2)], close=True, dxfattribs={"layer": "SQ-IMPER-MEDIDO", "color": 4})
+    m.add_text("T-003 14.24m2", height=0.3, dxfattribs={"layer": "SQ-IMPER-MEDIDO", "insert": (41, 0.4)})
+    m.add_line((0, -1), (60, -1), dxfattribs={"layer": "A-MUROS"})
+    d.saveas(ruta)
+
+
+class Lector(unittest.TestCase):
+    def test_niveles(self):
+        self.assertEqual(lector.niveles_de("PLANTA TIPO NIVEL 5-8"), 4)
+        self.assertEqual(lector.niveles_de("PLANTA TIPO NIVEL 12-16"), 4)  # sin piso 13
+        self.assertEqual(lector.niveles_de("NIVEL 9-11"), 3)
+        self.assertEqual(lector.niveles_de("PLANTA BAJA"), 1)
+
+    def test_etiqueta(self):
+        m = lector.ETIQUETA.match("BSL-001 531.53m2")
+        self.assertEqual((m.group(1), m.group(2)), ("BSL-001", "531.53"))
+        self.assertIsNone(lector.ETIQUETA.match("COCINA"))
+
+
+class Juguete(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ruta = TMP / "juguete.dxf"
+        dxf_juguete(cls.ruta)
+        cls.plano = lector.leer(str(cls.ruta))
+        cls.areas = {a.id: a for a in A.proponer(cls.plano, REGLAS, "T", 1)}
+
+    def test_titulos(self):
+        self.assertEqual(sorted(t.texto for t in lector.titulos_de_planta(self.plano)), ["PLANTA BAJA", "PLANTA TIPO NIVEL 5-8"])
+
+    def test_etiquetas_y_descuento(self):
+        a = self.areas["T-001"]
+        self.assertEqual(a.sistema, "SIS-014")
+        self.assertAlmostEqual(a.descuento, 4.0, places=4)  # el cuarto interior no se cuenta dos veces
+        self.assertAlmostEqual(a.cantidad, 86.80, places=2)
+        self.assertAlmostEqual(a.altura, 0.30, places=4)
+        self.assertAlmostEqual(self.areas["T-002"].cantidad, 6.40, places=2)
+
+    def test_niveles_por_planta(self):
+        p = self.areas["T-003"]
+        self.assertEqual((p.planta, p.piezas, p.sistema), ("PLANTA TIPO NIVEL 5-8", 4, "SIS-015"))
+        self.assertAlmostEqual(p.cantidad, 14.24 * 4, places=2)
+
+    def test_propuesta_nueva_sin_choque_de_id(self):
+        nuevas = [a for a in self.areas.values() if a.cantidad_plano is None]
+        self.assertEqual(len(nuevas), 1)
+        self.assertEqual(nuevas[0].id, "T-004")  # después de la etiqueta más alta
+        self.assertAlmostEqual(nuevas[0].area, 6.0, places=4)
+
+
+class FlujoObra(unittest.TestCase):
+    """Obra completa: crear, cargar plano, marcar, trazar, exportar; el original nunca cambia."""
+
+    def test_flujo(self):
+        ruta = TMP / "flujo.dxf"
+        dxf_juguete(ruta)
+        antes = ruta.read_bytes()
+        O.crear("Prueba flujo", prefijo="T")
+        O.guardar({**O.cargar("Prueba flujo"), "folio": "COT-0000-1"})
+        meta = O.agregar_plano("Prueba flujo", "flujo.dxf", ruta.read_bytes())
+        self.assertEqual(meta["areas_propuestas"], 4)
+        # sin marcar nada no se exporta nada
+        self.assertEqual(O.exportar_todo("Prueba flujo")["filas"], 0)
+        for d in O.cargar("Prueba flujo")["areas"]:
+            O.actualizar_area("Prueba flujo", d["id"], {"estado": "va"})
+        # trazo manual de 1×1 dentro de la azotea: se descuenta de T-001
+        nueva = O.nueva_area("Prueba flujo", meta["id"], [[1, 1], [2, 1], [2, 2], [1, 2]], "PLANTA BAJA", "SIS-014")
+        self.assertEqual(nueva["id"], "T-005")
+        self.assertAlmostEqual(nueva["_otras"]["T-001"][0], 5.0, places=4)
+        # «No va» al trazo: el descuento regresa
+        r = O.actualizar_area("Prueba flujo", "T-005", {"estado": "no_va"})
+        self.assertAlmostEqual(r["_otras"]["T-001"][0], 4.0, places=4)
+        with self.assertRaises(ValueError):
+            O.actualizar_area("Prueba flujo", "T-001", {"estado": "otro"})
+        r = O.exportar_todo("Prueba flujo")
+        self.assertEqual(r["errores"], [])
+        self.assertEqual(r["filas"], 4)
+        self.assertAlmostEqual(r["totales"]["SIS-014 · Base"], 86.80 + 6.40 + 6.0 + 10 * 0.30, places=2)
+        self.assertEqual(ruta.read_bytes(), antes)
+        carpeta = TMP / "obras" / "Prueba flujo" / "exportaciones"
+        texto = next(carpeta.glob("*.csv")).read_text("utf-8-sig")
+        filas = list(csv.DictReader(io.StringIO(texto)))
+        self.assertEqual(list(filas[0].keys()), exportar.COLUMNAS)
+        self.assertTrue(all(f["Folio"] == "COT-0000-1" and f["Grupo"] == "Base" for f in filas))
+        marcado = ezdxf.readfile(next(carpeta.glob("*_SQ-MEDIDO.dxf")))
+        capas = {e.dxf.layer for e in marcado.modelspace()}
+        self.assertTrue({"SQ-IMPER-MEDIDO", "SQ-IMPER-RELLENO", "A-MUROS"} <= capas)
+
+    def test_nombres_peligrosos(self):
+        for malo in ("..", "", "   ", "///"):
+            with self.assertRaises(ValueError):
+                O.carpeta(malo)
+        for raro in ("../fuera", "..\\..\\Windows", "C:\\obra"):
+            self.assertEqual(O.carpeta(raro).parent, O.RAIZ.resolve())
+
+
+class Validacion(unittest.TestCase):
+    def fila(self, **k):
+        base = {c: "" for c in exportar.COLUMNAS}
+        base.update({"Import_ID": "X-1-P", "Nivel": "N1", "Area": "A", "Sistema": "SIS-015", "Largo_m": "1", "Piezas": "1", "Grupo": "Base"})
+        base.update(k)
+        return base
+
+    def test_reglas_de_la_app(self):
+        self.assertEqual(exportar.validar([self.fila()]), [])
+        self.assertTrue(exportar.validar([self.fila(Sistema="")]))
+        self.assertTrue(exportar.validar([self.fila(Area="x" * 61)]))
+        self.assertTrue(exportar.validar([self.fila(Grupo="Otro")]))
+        self.assertTrue(exportar.validar([self.fila(), self.fila()]))  # Import_ID repetido
+
+
+class CasosDorados(unittest.TestCase):
+    """Cantidades aprobadas por Christopher (±1 %; en la práctica cuadran a centésimas)."""
+
+    def total(self, ruta: Path, prefijo: str) -> dict:
+        plano = lector.leer(str(ruta))
+        tot: dict = {}
+        for a in A.proponer(plano, REGLAS, prefijo, 1):
+            if a.cantidad_plano is None:
+                continue
+            k = f"{a.sistema} {a.grupo}"
+            tot[k] = tot.get(k, 0) + a.cantidad
+        return tot
+
+    @unittest.skipUnless((RAIZ / "insumos/bsl/medido.dxf").exists(), "sin insumos/bsl/medido.dxf")
+    def test_bsl(self):
+        t = self.total(RAIZ / "insumos/bsl/medido.dxf", "BSL")
+        for k, v in {"SIS-015 base": 5024.68, "SIS-008 base": 678.47, "SIS-014 base": 607.52}.items():
+            self.assertAlmostEqual(t[k], v, delta=v * 0.01, msg=k)
+
+    @unittest.skipUnless((RAIZ / "insumos/lh02/medido.dxf").exists(), "sin insumos/lh02/medido.dxf")
+    def test_lh02(self):
+        t = self.total(RAIZ / "insumos/lh02/medido.dxf", "LH02")
+        self.assertAlmostEqual(t["SIS-014 base"], 790.0, delta=7.9)
+        self.assertAlmostEqual(t["SIS-014 por_confirmar"], 56.34, delta=0.6)
+
+
+def tearDownModule():
+    shutil.rmtree(TMP, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

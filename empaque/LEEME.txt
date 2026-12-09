@@ -1,0 +1,31 @@
+CUANTIFICADOR SQ - guia de una pagina
+=====================================
+
+ABRIR
+  Doble clic en "Cuantificador SQ.bat". Se abre una ventana negra (no la cierres:
+  es el programa) y el navegador con la herramienta. Para apagarla, cierra la ventana negra.
+  No necesita internet ni instalar nada. Nada sale de esta computadora.
+
+TRABAJAR UNA OBRA
+  1. "Nueva obra": nombre y prefijo de los IDs (p. ej. BSL).
+  2. "Agregar planos DXF...": el plano del cliente (y, si existe, el medido anterior).
+     Se guarda una COPIA; el archivo original nunca se modifica.
+     Si llega en DWG: abrirlo en AutoCAD y GUARDARCOMO -> DXF.
+  3. Revisa cada area propuesta:  V = va,  N = no va,  C = por confirmar,  flechas = siguiente.
+     Corrige nombre (lo lee la app, max. 60 letras), nivel, sistema, altura y niveles.
+  4. Lo que falte:
+     - "Clic en el cuarto" (tecla R): clic dentro de un cuarto cerrado y toma el contorno solo.
+       Si se "sale" por una puerta, aleja un poco el plano o usa Trazar area.
+     - "Trazar area" (tecla T): clic en cada esquina (se pega a las lineas), Enter para cerrar.
+     - Arrastra los puntos rosas para corregir un contorno.
+  5. "Exportar para la app": crea en la carpeta de la obra
+     - el CSV para Licitacion -> Importar medidas (ya revisado con las reglas de la app),
+     - el Excel de cantidades,
+     - el DXF con las areas marcadas (capa SQ-IMPER-MEDIDO) para archivar o mandar.
+
+DONDE QUEDA TODO
+  Documentos\Cuantificador SQ\obras\<obra>\   (planos, exportaciones y obra.json)
+  Una version nueva del programa se descomprime encima: las obras no se tocan.
+
+SI ALGO FALLA
+  La ventana negra dice el error. Toma foto y mandala.
