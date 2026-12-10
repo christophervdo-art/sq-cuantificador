@@ -26,3 +26,9 @@ Ver `docs/revisiones/2026-12-09-reporte-nube.md`.
 - F5: «Copiar a plantas iguales» (ficha y encabezado de planta): busca las mismas esquinas en las otras plantas; las copias quedan pendientes. BSL (polígonos dorados): desde 5-8, 33 de 41 copias exactas al 1 %.
 - Detección automática por textos (`detectar.py`): experimental y desconectada. Contra BSL solo 3 de 133 áreas cuadran (regaderas partidas por sardineles, terrazas hasta el borde de losa). Falta el criterio de Christopher por zona.
 - F3 (importador en la app) ya existe; F4 (subir desde la app) lo reemplaza esta herramienta de escritorio.
+
+## Estado (10-dic-2026, v0.4.0, mejoras del consejo, Christopher: «A en todas»)
+- Alturas por zona (`reglas.json` → `zonas`, editable por obra en «Alturas por zona…»): el nombre de un área trazada a mano llena altura, muro (3 o 4 lados), sistema y grupo. Valores de BSL, provisionales. Lo editado a mano queda «fijo».
+- Comparar versiones (`obra.comparar_version`): compara las líneas del cliente (sin capas SQ-*) a 30 cm del contorno; igual conserva revisión e ID, cambió/no está vuelve a pendiente, lo nuevo se marca. BSL: 133/133 iguales contra sí mismo; con un muro movido, solo esa terraza.
+- Lámina PDF (`lamina.py`, PDF escrito a mano, tabloide): una hoja por planta + resumen; logo de Selloquin, sin precios.
+- Velocidad: cada bloque se descompone una vez (agregar BSL 11.4 → 7 s en la nube); el DXF marcado se escribe en un hilo aparte.
