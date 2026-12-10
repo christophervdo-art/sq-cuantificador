@@ -234,7 +234,7 @@ async function abrirObra(nombre) {
   $('secObra').open = !obra.planos.length;
   $('proyecto').value = obra.proyecto || ''; $('folio').value = obra.folio || '';
   $('btnExportar').disabled = false;
-  pintarTodo(); encuadrar();
+  pintarTodo(); requestAnimationFrame(encuadrar); // después de que el panel se acomoda
 }
 for (const id of ['proyecto', 'folio']) $(id).onchange = async () => { if (!obra) return; obra[id] = $(id).value; await api(`obras/${encodeURIComponent(obra.nombre)}/datos`, { method: 'POST', body: JSON.stringify({ [id]: $(id).value }) }); pintarTotales(); aviso('Guardado'); };
 
@@ -259,6 +259,22 @@ $('archivos').onchange = async (e) => {
   await abrirObra(obra.nombre);
   if (nuevos.length === 1) preguntarVersion(nuevos[0], false);
 };
+function quitarPlano(pid) {
+  const p = obra.planos.find((x) => x.id === pid); if (!p) return;
+  const xs = obra.areas.filter((a) => a.plano === p.archivo), rev = xs.filter((a) => a.estado !== 'pendiente').length;
+  modal(`<h3 style="margin-top:0">¿Quitar ${esc(p.archivo)} de la obra?</h3>
+    <p>Se quita la copia del plano que guardó el Cuantificador${xs.length ? ` y sus <b>${xs.length} áreas</b>${rev ? `, ${rev} ya revisadas` : ''}` : ''}. Esto no se puede deshacer.</p>
+    <p class="calc">Tu archivo original no se toca. Lo ya exportado se queda en la carpeta «exportaciones».</p>
+    <div class="fila"><button class="pri" id="qSi" style="background:var(--no);border-color:var(--no)">Quitar plano</button><button id="qNo">Cancelar</button></div>`);
+  $('qNo').onclick = cerrarModal;
+  $('qSi').onclick = async () => {
+    try {
+      const d = await api(`obras/${encodeURIComponent(obra.nombre)}/planos/${encodeURIComponent(pid)}/quitar`, { method: 'POST' });
+      cerrarModal(); delete visibles[pid]; deshacer.length = 0; await abrirObra(obra.nombre);
+      aviso(`${p.archivo} quitado${d.quitadas ? ` con ${d.quitadas} áreas` : ''}.`);
+    } catch (err) { aviso(err.message, 6000); }
+  };
+}
 function preguntarVersion(pid, aMano) {
   const nuevo = obra.planos.find((p) => p.id === pid);
   const otros = obra.planos.filter((p) => p.id !== pid && !p.reemplazado_por && obra.areas.some((a) => a.plano === p.archivo));
@@ -289,9 +305,10 @@ function preguntarVersion(pid, aMano) {
   };
 }
 function pintarPlanos() {
-  $('planos').innerHTML = obra.planos.map((p, i) => `<label><input type="checkbox" data-p="${p.id}" ${visibles[p.id] ? 'checked' : ''}><span class="chip" style="background:${COLORES_PLANO[i % 4]}"></span><span><b>${esc(p.archivo)}</b>${p.reemplazado_por ? ' <small style="color:var(--mut)">(versión anterior)</small>' : ''}<br><small style="color:var(--mut)">${fmt(p.entidades, 0)} entidades · ${obra.areas.filter((a) => a.plano === p.archivo).length} áreas · ${fmt(p.segundos, 1)} s${p.reemplazado_por ? '' : ` · <a href="#" data-ver="${p.id}">es versión nueva de…</a>`}</small></span></label>`).join('') || '<small style="color:var(--mut)">Sin planos todavía.</small>';
+  $('planos').innerHTML = obra.planos.map((p, i) => `<label><input type="checkbox" data-p="${p.id}" ${visibles[p.id] ? 'checked' : ''}><span class="chip" style="background:${COLORES_PLANO[i % 4]}"></span><span><b>${esc(p.archivo)}</b>${p.reemplazado_por ? ' <small style="color:var(--mut)">(versión anterior)</small>' : ''}<br><small style="color:var(--mut)">${fmt(p.entidades, 0)} entidades · ${obra.areas.filter((a) => a.plano === p.archivo).length} áreas · ${fmt(p.segundos, 1)} s${p.reemplazado_por ? '' : ` · <a href="#" data-ver="${p.id}">es versión nueva de…</a>`} · <a href="#" data-quitar="${p.id}" style="color:var(--no)">quitar</a></small></span></label>`).join('') || '<small style="color:var(--mut)">Sin planos todavía.</small>';
   for (const c of $('planos').querySelectorAll('input')) c.onchange = () => { visibles[c.dataset.p] = c.checked; pintarLista(); dibujar(true); };
   for (const l of $('planos').querySelectorAll('[data-ver]')) l.onclick = (e) => { e.preventDefault(); preguntarVersion(l.dataset.ver, true); };
+  for (const l of $('planos').querySelectorAll('[data-quitar]')) l.onclick = (e) => { e.preventDefault(); quitarPlano(l.dataset.quitar); };
 }
 
 // ---------- Lista y filtros ----------
@@ -501,13 +518,18 @@ function pintarPlano(w, h, dpr) {
   const { k, ox, oy } = view;
   obra.planos.forEach((p, i) => {
     if (!visibles[p.id] || !segs[p.id]) return;
-    const s = segs[p.id]; g.beginPath();
+    // Por tandas: un solo trazo con millones de líneas no se dibuja en la ventana de Windows (WebView2).
+    // Lo que mide menos de 0.35 px a este zoom no se ve: se salta (en BSL completo, la mayoría del mobiliario).
+    const s = segs[p.id]; let n = 0;
+    g.strokeStyle = COLORES_PLANO[i % 4]; g.globalAlpha = 0.7; g.lineWidth = 0.6; g.beginPath();
     for (let j = 0; j < s.length; j += 4) {
       const ax = ox + k * s[j], ay = oy - k * s[j + 1], bx = ox + k * s[j + 2], by = oy - k * s[j + 3];
       if ((ax < 0 && bx < 0) || (ax > w && bx > w) || (ay < 0 && by < 0) || (ay > h && by > h)) continue;
+      if (Math.abs(bx - ax) < 0.35 && Math.abs(by - ay) < 0.35) continue;
       g.moveTo(ax, ay); g.lineTo(bx, by);
+      if (++n === 20000) { g.stroke(); g.beginPath(); n = 0; }
     }
-    g.strokeStyle = COLORES_PLANO[i % 4]; g.globalAlpha = 0.7; g.lineWidth = 0.6; g.stroke();
+    if (n) g.stroke();
   });
   return { c, k, ox, oy };
 }

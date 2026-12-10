@@ -197,7 +197,8 @@ def agregar_plano(nombre_obra: str, nombre_archivo: str, datos: bytes) -> dict:
         destino.unlink(missing_ok=True)
         raise ValueError(f"No se pudo leer el DXF ({type(e).__name__}). Vuelve a guardarlo como DXF en AutoCAD.") from e
     seg_t = time.time() - t
-    pid = f"p{len(o['planos']) + 1}"
+    usados = {x["id"] for x in o["planos"]}
+    pid = next(f"p{i}" for i in range(1, 10_000) if f"p{i}" not in usados)
     (c / "cache" / f"{pid}.bin").write_bytes(plano.seg.tobytes())
     (c / "cache" / f"{pid}-capa.bin").write_bytes(plano.seg_capa.tobytes())
     (c / "cache" / f"{pid}-capas.json").write_text(json.dumps(plano.capas_seg, ensure_ascii=False), "utf-8")
@@ -546,6 +547,33 @@ def comparar_version(nombre_obra: str, pid_viejo: str, pid_nuevo: str) -> dict:
     _rehacer_descuentos(o)
     guardar(o)
     return {"cuenta": cuenta, "traslado": [tx, ty], "areas": o["areas"], "planos": o["planos"], "_otras": _cifras(o)}
+
+
+def quitar_plano(nombre_obra: str, pid: str) -> dict:
+    """Quita de la obra la COPIA del plano, su caché y sus áreas. El archivo original del cliente no se toca."""
+    o = cargar(nombre_obra)
+    p = next((x for x in o["planos"] if x["id"] == pid), None)
+    if p is None:
+        raise KeyError(pid)
+    c = carpeta(nombre_obra)
+    quitadas = [d["id"] for d in o["areas"] if d["plano"] == p["archivo"]]
+    o["areas"] = [d for d in o["areas"] if d["plano"] != p["archivo"]]
+    o["planos"] = [x for x in o["planos"] if x["id"] != pid]
+    for x in o["planos"]:  # si era la versión nueva o la anterior de otro, se rompe el lazo
+        if x.get("reemplazado_por") == p["archivo"]:
+            x.pop("reemplazado_por", None)
+        if x.get("version_de") == p["archivo"]:
+            x.pop("version_de", None)
+    _rehacer_descuentos(o)
+    guardar(o)
+    copia = c / "planos" / p["archivo"]
+    if copia.resolve().parent == (c / "planos").resolve():
+        copia.unlink(missing_ok=True)
+    for f in (c / "cache").glob(f"{pid}*"):
+        if re.fullmatch(rf"{re.escape(pid)}(\.bin|-capa\.bin|-capas\.json|-textos\.json)", f.name):
+            f.unlink(missing_ok=True)
+    _lineas_cache.clear()
+    return {"ok": True, "quitadas": len(quitadas)}
 
 
 def borrar_area(nombre_obra: str, ident: str) -> dict:

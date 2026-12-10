@@ -361,6 +361,24 @@ class Versiones(unittest.TestCase):
         self.assertEqual(len([d for d in r["areas"] if d.get("lineal")]), 3)  # sin duplicados
 
 
+class QuitarPlano(unittest.TestCase):
+    def test_quitar(self):
+        ruta = TMP / "quitar.dxf"
+        dxf_fase2(ruta)
+        antes = ruta.read_bytes()
+        O.crear("Prueba quitar", prefijo="Q")
+        m = O.agregar_plano("Prueba quitar", "quitar.dxf", antes)
+        self.assertTrue(O.cargar("Prueba quitar")["areas"])
+        r = O.quitar_plano("Prueba quitar", m["id"])
+        o = O.cargar("Prueba quitar")
+        self.assertEqual((o["planos"], o["areas"]), ([], []))
+        self.assertEqual(r["quitadas"], 2)
+        self.assertEqual(list((O.carpeta("Prueba quitar") / "cache").iterdir()), [])
+        self.assertEqual(ruta.read_bytes(), antes)  # el original no se tocó
+        m2 = O.agregar_plano("Prueba quitar", "quitar.dxf", antes)  # se puede volver a agregar
+        self.assertEqual(m2["id"], "p1")
+
+
 class Validacion(unittest.TestCase):
     def fila(self, **k):
         base = {c: "" for c in exportar.COLUMNAS}
