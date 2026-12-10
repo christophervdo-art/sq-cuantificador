@@ -12,7 +12,7 @@ Se corre en la PC de casa (o en cualquier máquina con Python 3.11+), desde la r
 Resultado: dist/Cuantificador-SQ-<versión>.zip con esta forma:
 
     Cuantificador SQ/
-      Cuantificador SQ.bat      ← doble clic
+      Cuantificador SQ.vbs      ← doble clic (o el icono del escritorio)
       LEEME.txt
       python/                   ← Python embebible + Lib/site-packages (ezdxf, numpy, openpyxl…)
       app/cuantificador/ …      ← el programa
@@ -97,7 +97,8 @@ def main() -> int:
         app = base / "app"
         shutil.copytree(RAIZ / "cuantificador", app / "cuantificador", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy2(RAIZ / "reglas.json", app / "reglas.json")
-        shutil.copy2(RAIZ / "empaque" / "Cuantificador SQ.bat", base / "Cuantificador SQ.bat")
+        for nombre in ("Cuantificador SQ.vbs", "Cuantificador SQ (con consola).bat", "Crear icono en el escritorio.vbs"):
+            shutil.copy2(RAIZ / "empaque" / nombre, base / nombre)
         shutil.copy2(RAIZ / "empaque" / "LEEME.txt", base / "LEEME.txt")
         a.salida.mkdir(parents=True, exist_ok=True)
         destino = a.salida / f"Cuantificador-SQ-{__version__}.zip"

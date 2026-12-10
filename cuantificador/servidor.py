@@ -13,7 +13,6 @@ import secrets
 import sys
 import threading
 import traceback
-import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -78,6 +77,8 @@ class Manejador(BaseHTTPRequestHandler):
             if not partes or partes == ["index.html"]:
                 html = (WEB / "index.html").read_text("utf-8").replace("__LLAVE__", LLAVE).replace("__VERSION__", __version__)
                 return self._enviar(200, html.encode("utf-8"), "text/html; charset=utf-8")
+            if partes in (["icono.ico"], ["favicon.ico"]):
+                return self._enviar(200, (WEB / "icono.ico").read_bytes(), "image/x-icon")
             if partes[0] != "api" or not self._api_ok():
                 return None if partes[0] == "api" else self._error(404, "No existe.")
             if partes[1:] == ["obras"]:
@@ -140,39 +141,56 @@ class Manejador(BaseHTTPRequestHandler):
             return self._error(500, "Error interno; revisa la ventana negra.")
 
 
+def _registro() -> None:
+    """Con pythonw (sin ventana negra) no hay consola: lo que se imprima va a un registro junto a las obras."""
+    if sys.stdout is None or sys.stderr is None:
+        f = open(O.RAIZ.parent / "registro.txt", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+        sys.stdout = sys.stderr = f
+        print(f"\n--- {__import__('time').strftime('%Y-%m-%d %H:%M')} ---")
+
+
 def main() -> None:
+    from . import ventana
+
     O.RAIZ.mkdir(parents=True, exist_ok=True)
+    _registro()
+    perfil = O.RAIZ.parent / ".ventana"
     srv = None
     for puerto in range(PUERTO, PUERTO + 10):
         try:
             srv = ThreadingHTTPServer(("127.0.0.1", puerto), Manejador)
             break
         except OSError:
-            # ¿Ya está abierta la herramienta en ese puerto? Entonces solo se abre el navegador.
+            # ¿Ya está abierta la herramienta en ese puerto? Entonces solo se abre otra ventana.
             try:
                 import urllib.request
 
                 with urllib.request.urlopen(f"http://127.0.0.1:{puerto}/", timeout=2) as r:
                     if b"Cuantificador SQ" in r.read(4000):
-                        print("La herramienta ya estaba abierta; se abre en el navegador.")
-                        webbrowser.open(f"http://127.0.0.1:{puerto}/")
+                        print("La herramienta ya estaba abierta; se abre su ventana.")
+                        if os.environ.get("CUANTIFICADOR_SIN_NAVEGADOR") != "1":
+                            ventana.abrir(f"http://127.0.0.1:{puerto}/", perfil)
                         return
             except Exception:  # noqa: BLE001
                 pass
     if srv is None:
-        print("No se encontró un puerto libre (8765-8774). Cierra otras ventanas del Cuantificador y vuelve a abrirlo.")
-        input("Enter para cerrar…")
+        ventana.aviso("No se encontró un puerto libre (8765-8774). Cierra otras ventanas del Cuantificador y vuelve a abrirlo.")
         return
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     print(f"Cuantificador SQ {__version__} listo en {url}")
     print(f"Obras en: {O.RAIZ}")
-    print("Para cerrar la herramienta, cierra esta ventana.")
     if os.environ.get("CUANTIFICADOR_SIN_NAVEGADOR") != "1":
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+        proceso = ventana.abrir(url, perfil)
+        if proceso is not None:
+            # Al cerrar la ventana se apaga el servidor (y con él el programa).
+            threading.Thread(target=lambda: (proceso.wait(), srv.shutdown()), daemon=True).start()
+        else:
+            print("Para cerrar la herramienta, cierra esta ventana.")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    print("Cuantificador cerrado.")
 
 
 if __name__ == "__main__":

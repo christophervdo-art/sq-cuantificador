@@ -2,8 +2,10 @@ CUANTIFICADOR SQ - guia de una pagina
 =====================================
 
 ABRIR
-  Doble clic en "Cuantificador SQ.bat". Se abre una ventana negra (no la cierres:
-  es el programa) y el navegador con la herramienta. Para apagarla, cierra la ventana negra.
+  Doble clic en el icono "Cuantificador SQ" del escritorio (o en "Cuantificador SQ.vbs").
+  Se abre en su propia ventana; al cerrarla se apaga. La primera vez, para crear el icono,
+  doble clic en "Crear icono en el escritorio.vbs".
+  Si no abre: "Cuantificador SQ (con consola).bat" muestra el error en una ventana negra.
   No necesita internet ni instalar nada. Nada sale de esta computadora.
 
 TRABAJAR UNA OBRA
