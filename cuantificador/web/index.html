@@ -253,7 +253,10 @@ function pintarLista() {
     h += `<div class="gr"><b title="${esc(planta)}">${esc(planta)}</b><span>${xs.length} · ${fmt(sub)} m²</span>${pend ? `<button data-planta="${esc(planta)}" title="Marca «Va» las ${pend} pendientes de esta planta (Ctrl+Z deshace)">Va a ${pend}</button>` : ''}</div>`;
     h += xs.map((a) => `<div class="it${sel === a.id ? ' sel' : ''}" data-id="${esc(a.id)}"><span class="e" style="background:${EST[a.estado][1]}" title="${EST[a.estado][0]}">${LETRA[a.estado]}</span><span class="t"><b>${esc(a.id)}</b> ${sinNombre(a) ? '<span class="falta">sin nombre</span>' : esc(a.nombre)}${difiere(a) ? ' <span style="color:var(--conf)" title="Difiere de la etiqueta del plano">≠</span>' : ''}<small>${esc(a.sistema || 'sin sistema')}${a.piezas > 1 ? ' · ×' + a.piezas + ' niveles' : ''}</small></span><span class="q">${fmt(a.cantidad)} m²</span></div>`).join('');
   }
-  $('lista').innerHTML = h || '<p style="padding:14px;color:var(--mut)">Nada con este filtro.</p>';
+  $('lista').innerHTML = h || (obra.areas.length ? '<p style="padding:14px;color:var(--mut)">Nada con este filtro.</p>'
+    : `<div style="padding:14px;color:var(--mut);font-size:13px"><p style="margin-top:0"><b style="color:var(--ink)">Este plano no trae áreas marcadas</b>, así que no hay propuestas: es normal en el plano original del cliente.</p>
+       <p>1. Acércate (rueda del ratón) a una terraza, baño o azotea.<br>2. Tecla <kbd>R</kbd> («Clic en el cuarto») y clic dentro del cuarto: toma el contorno y le pone el nombre del texto del plano.<br>3. Si se sale por una puerta, usa <kbd>T</kbd> («Trazar área») y marca las esquinas.</p>
+       <p>Si ya tienes un medido anterior (capa SQ-IMPER-MEDIDO), agrégalo también: sus áreas aparecen aquí para revisar.</p></div>`);
   for (const d of $('lista').querySelectorAll('.it')) d.onclick = () => seleccionar(d.dataset.id, true);
   for (const b of $('lista').querySelectorAll('.gr button')) b.onclick = () => vaATodas(b.dataset.planta);
 }
