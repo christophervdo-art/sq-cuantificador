@@ -94,6 +94,8 @@ def main() -> int:
         for r in ruedas:  # una rueda es un zip: se descomprime tal cual en site-packages
             with zipfile.ZipFile(r) as z:
                 z.extractall(sp)
+        # proxy_tools no tiene rueda: copia leída y fijada en el repo.
+        shutil.copytree(RAIZ / "empaque" / "vendor" / "proxy_tools", sp / "proxy_tools", ignore=shutil.ignore_patterns("__pycache__"))
         app = base / "app"
         shutil.copytree(RAIZ / "cuantificador", app / "cuantificador", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy2(RAIZ / "reglas.json", app / "reglas.json")

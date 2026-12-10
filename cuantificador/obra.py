@@ -157,6 +157,9 @@ def agregar_plano(nombre_obra: str, nombre_archivo: str, datos: bytes) -> dict:
     seg_t = time.time() - t
     pid = f"p{len(o['planos']) + 1}"
     (c / "cache" / f"{pid}.bin").write_bytes(plano.seg.tobytes())
+    # Textos que pueden nombrar un área trazada a mano después (el plano no se vuelve a leer).
+    (c / "cache" / f"{pid}-textos.json").write_text(json.dumps(
+        [[t.capa, t.texto, round(t.x, 3), round(t.y, 3), t.alto] for t in A.textos_nombre(plano.textos)], ensure_ascii=False), "utf-8")
     # Las propuestas nuevas se numeran después de cualquier ID ya usado (en la obra o en las etiquetas del plano).
     nuevas = A.proponer(plano, o["reglas"], o["prefijo"], _siguiente(o))
     existentes = {a["id"] for a in o["areas"]}
@@ -192,6 +195,19 @@ def segmentos(nombre_obra: str, pid: str) -> bytes:
 
 
 EDITABLES = {"nombre", "planta", "sistema", "grupo", "altura", "piezas", "estado", "nota", "perimetro_muro", "pts"}
+# Límites de lo que se captura a mano: un dedazo no debe llegar a la cotización.
+ALTURA_MAX = 6.0     # m (muros de cisterna o fosas profundas; un pretil va de 0.10 a 1.20)
+NIVELES_MAX = 60
+
+
+def _numero(v, nombre: str) -> float:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{nombre}: escribe un número.") from None
+    if x != x or x in (float("inf"), float("-inf")):
+        raise ValueError(f"{nombre}: escribe un número.")
+    return x
 
 
 def actualizar_area(nombre_obra: str, ident: str, cambios: dict) -> dict:
@@ -206,10 +222,19 @@ def actualizar_area(nombre_obra: str, ident: str, cambios: dict) -> dict:
                     raise ValueError("Estado no válido.")
                 if k == "grupo" and v not in A.GRUPOS:
                     raise ValueError("Grupo no válido.")
-                if k in ("altura", "perimetro_muro"):
-                    v = max(0.0, float(v))
+                if k == "altura":
+                    v = _numero(v, "Altura")
+                    if not 0 <= v <= ALTURA_MAX:
+                        raise ValueError(f"La altura va de 0 a {ALTURA_MAX:g} m (escribiste {v:g}).")
+                if k == "perimetro_muro":
+                    v = _numero(v, "Muro")
+                    if v < 0:
+                        raise ValueError("El perímetro con muro no puede ser negativo.")
                 if k == "piezas":
-                    v = max(1, int(v))
+                    x = _numero(v, "Niveles")
+                    if x != int(x) or not 1 <= x <= NIVELES_MAX:
+                        raise ValueError(f"Los niveles van de 1 a {NIVELES_MAX}, en entero (escribiste {x:g}).")
+                    v = int(x)
                 if k in ("nombre", "planta", "nota"):
                     v = str(v)[:300]
                 if k == "pts":
@@ -223,6 +248,8 @@ def actualizar_area(nombre_obra: str, ident: str, cambios: dict) -> dict:
                 if "perimetro_muro" not in cambios and abs((d.get("perimetro_muro") or 0) - viejo_per) < 1e-6:
                     d["perimetro_muro"] = a.perimetro
                 a = _area_obj(d)
+            if ("perimetro_muro" in cambios or "pts" in cambios) and (d.get("perimetro_muro") or 0) > (d.get("perimetro") or 0) + 0.01:
+                raise ValueError(f"El muro ({d['perimetro_muro']:.2f} m) no puede ser mayor que el perímetro del área ({d['perimetro']:.2f} m).")
             d["cantidad"] = a.cantidad
             if "pts" in cambios or "estado" in cambios:
                 _rehacer_descuentos(o)
@@ -246,10 +273,34 @@ def nueva_area(nombre_obra: str, pid: str, pts: list, planta: str, sistema: str)
                origen=f"{plano['archivo']} · trazo manual", estado="va", manual=True)
     A.recalcular(a)
     a.perimetro_muro = a.perimetro
+    a.nombre = A.nombre_propuesto(a.pts, _textos(nombre_obra, pid), [d["pts"] for d in o["areas"] if d["plano"] == a.plano
+                                                                        and d["estado"] != "no_va" and _area_obj(d).area < a.area
+                                                                        and all(A._dentro(x, y, a.pts) for x, y in d["pts"])])
     o["areas"].append(a.a_dict())
     _rehacer_descuentos(o)
     guardar(o)
     return {**o["areas"][-1], "_otras": _cifras(o)}
+
+
+def _textos(nombre_obra: str, pid: str) -> list:
+    f = carpeta(nombre_obra) / "cache" / f"{pid}-textos.json"
+    if not re.fullmatch(r"p\d+", pid) or not f.is_file():
+        return []
+    return [lector.Texto(*t) for t in json.loads(f.read_text("utf-8"))]
+
+
+def borrar_area(nombre_obra: str, ident: str) -> dict:
+    """Solo las áreas trazadas a mano se pueden borrar; las del plano se marcan «No va»."""
+    o = cargar(nombre_obra)
+    d = next((d for d in o["areas"] if d["id"] == ident), None)
+    if d is None:
+        raise KeyError(ident)
+    if not d.get("manual"):
+        raise ValueError("Esta área viene del plano: márcala «No va» en lugar de borrarla.")
+    o["areas"].remove(d)
+    _rehacer_descuentos(o)
+    guardar(o)
+    return {"ok": True, "_otras": _cifras(o)}
 
 
 def exportar_todo(nombre_obra: str) -> dict:
@@ -274,12 +325,15 @@ def exportar_todo(nombre_obra: str) -> dict:
                 d = salida / f"{marca} {Path(p['archivo']).stem}_SQ-MEDIDO.dxf"
                 exportar.dxf_marcado(str(c / "planos" / p["archivo"]), str(d), lista, p["archivo"])
                 archivos.append(d.name)
+    pendientes = sum(1 for a in lista if a.estado == "pendiente")
+    sin_nombre = sum(1 for a in exportar.exportables(lista) if not a.nombre.strip())
     totales: dict[str, float] = {}
     for a in exportar.exportables(lista):
         g = "por_confirmar" if a.estado == "por_confirmar" else a.grupo
         k = f"{a.sistema or 'sin sistema'} · {exportar.GRUPO_TEXTO[g]}"
         totales[k] = round(totales.get(k, 0) + a.cantidad, 2)
-    return {"errores": errores, "archivos": archivos, "filas": len(filas), "totales": totales, "carpeta": str(salida)}
+    return {"errores": errores, "archivos": archivos, "filas": len(filas), "totales": totales, "carpeta": str(salida),
+            "pendientes": pendientes, "sin_nombre": sin_nombre}
 
 
 def borrar_plano_copia(nombre_obra: str) -> None:  # utilidad de pruebas

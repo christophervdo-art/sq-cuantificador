@@ -94,7 +94,7 @@ class Manejador(BaseHTTPRequestHandler):
             return self._error(400, str(e))
         except Exception:
             traceback.print_exc()
-            return self._error(500, "Error interno; revisa la ventana negra.")
+            return self._error(500, "Error interno: quedó anotado en registro.txt (carpeta Cuantificador SQ).")
 
     def do_POST(self):
         if not self._api_ok():
@@ -114,6 +114,8 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._json(O.nueva_area(partes[2], d["plano"], d["pts"], d.get("planta", ""), d.get("sistema", "")))
             if len(partes) == 5 and partes[:2] == ["api", "obras"] and partes[3] == "areas":
                 return self._json(O.actualizar_area(partes[2], partes[4], json.loads(self._cuerpo())))
+            if len(partes) == 6 and partes[:2] == ["api", "obras"] and partes[3] == "areas" and partes[5] == "borrar":
+                return self._json(O.borrar_area(partes[2], partes[4]))
             if len(partes) == 4 and partes[:2] == ["api", "obras"] and partes[3] == "datos":
                 d = json.loads(self._cuerpo())
                 o = O.cargar(partes[2])
@@ -138,7 +140,7 @@ class Manejador(BaseHTTPRequestHandler):
             return self._error(400, str(e))
         except Exception:
             traceback.print_exc()
-            return self._error(500, "Error interno; revisa la ventana negra.")
+            return self._error(500, "Error interno: quedó anotado en registro.txt (carpeta Cuantificador SQ).")
 
 
 def _registro() -> None:
@@ -155,6 +157,9 @@ def main() -> None:
     O.RAIZ.mkdir(parents=True, exist_ok=True)
     _registro()
     perfil = O.RAIZ.parent / ".ventana"
+    almacen = O.RAIZ.parent / ".ventana-nativa"
+    icono = Path(__file__).resolve().parent / "web" / "icono.ico"
+    sin_ventana = os.environ.get("CUANTIFICADOR_SIN_NAVEGADOR") == "1"
     srv = None
     for puerto in range(PUERTO, PUERTO + 10):
         try:
@@ -168,7 +173,7 @@ def main() -> None:
                 with urllib.request.urlopen(f"http://127.0.0.1:{puerto}/", timeout=2) as r:
                     if b"Cuantificador SQ" in r.read(4000):
                         print("La herramienta ya estaba abierta; se abre su ventana.")
-                        if os.environ.get("CUANTIFICADOR_SIN_NAVEGADOR") != "1":
+                        if not sin_ventana and not ventana.nativa(f"http://127.0.0.1:{puerto}/", almacen, icono):
                             ventana.abrir(f"http://127.0.0.1:{puerto}/", perfil)
                         return
             except Exception:  # noqa: BLE001
@@ -179,17 +184,23 @@ def main() -> None:
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     print(f"Cuantificador SQ {__version__} listo en {url}")
     print(f"Obras en: {O.RAIZ}")
-    if os.environ.get("CUANTIFICADOR_SIN_NAVEGADOR") != "1":
-        proceso = ventana.abrir(url, perfil)
-        if proceso is not None:
-            # Al cerrar la ventana se apaga el servidor (y con él el programa).
-            threading.Thread(target=lambda: (proceso.wait(), srv.shutdown()), daemon=True).start()
-        else:
-            print("Para cerrar la herramienta, cierra esta ventana.")
+    hilo = threading.Thread(target=srv.serve_forever, daemon=True)
+    hilo.start()
     try:
-        srv.serve_forever()
+        if sin_ventana:
+            hilo.join()
+        elif ventana.nativa(url, almacen, icono):
+            pass  # la ventana nativa ya se cerró
+        else:
+            proceso = ventana.abrir(url, perfil)
+            if proceso is not None:
+                proceso.wait()  # al cerrar la ventana de Edge se apaga el programa
+            else:
+                print("Para cerrar la herramienta, cierra esta ventana.")
+                hilo.join()
     except KeyboardInterrupt:
         pass
+    srv.shutdown()
     print("Cuantificador cerrado.")
 
 

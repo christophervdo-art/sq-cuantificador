@@ -12,7 +12,7 @@ import math
 import re
 from dataclasses import asdict, dataclass, field
 
-from .lector import ETIQUETA, Plano, Poligono, niveles_de, titulos_de_planta
+from .lector import ETIQUETA, PALABRAS_PLANTA, Plano, Poligono, Texto, niveles_de, titulos_de_planta
 
 ESTADOS = ("pendiente", "va", "no_va", "por_confirmar")
 GRUPOS = ("base", "opcional", "por_confirmar")
@@ -150,6 +150,10 @@ def proponer(plano: Plano, reglas: dict, prefijo: str, inicio: int = 1) -> list[
                 a.sistema, a.nota = comun, (a.nota + " Sistema supuesto: el más usado del plano.").strip()
                 a.altura = sistemas.get(comun, {}).get("altura", a.altura)
     descontar_interiores(areas)
+    candidatos = textos_nombre(plano.textos)
+    for a in areas:
+        a.nombre = nombre_propuesto(a.pts, candidatos, [b.pts for b in areas if _contiene(a, b)])
+    _nombres_de_planta_tipo(areas, titulos)
     for a in areas:
         if a.cantidad_plano is not None and a.perimetro_muro > 0:
             # La etiqueta trae la cantidad total de una pieza: altura = (cantidad − área neta) / perímetro.
@@ -167,3 +171,58 @@ def descontar_interiores(areas: list[Area]) -> None:
         hijas = [b for b in areas if b.estado != "no_va" and _contiene(a, b)]
         directas = [b for b in hijas if not any(_contiene(c, b) for c in hijas)]
         a.descuento = round(sum(b.area for b in directas), 4)
+
+
+# ---------- Nombre propuesto: el texto del plano que cae dentro del área ----------
+# Etiquetas de cancelería, puertas, cotas y niveles no son nombres de un área.
+NO_ES_NOMBRE = re.compile(r"^(CANCEL|PUERTA|VENTANA|P-?\d|V-?\d|N\.?P\.?T|NIV|EJE|COTA|PEND|B\.?A\.?P|BAJA|SUBE|BAJA)", re.I)
+
+
+def textos_nombre(textos: list[Texto]) -> list[Texto]:
+    """Textos que pueden ser el nombre de un área: con 3+ letras, cortos, que no son etiqueta, título de planta ni código."""
+    salida = []
+    for t in textos:
+        tx = " ".join((t.texto or "").split())
+        if not 3 <= len(tx) <= 60 or ETIQUETA.match(tx) or PALABRAS_PLANTA.search(tx) or NO_ES_NOMBRE.match(tx):
+            continue
+        if len(re.findall(r"[A-Za-zÁÉÍÓÚÑáéíóúñ]", tx)) < 3:
+            continue
+        corto = re.split(r"\s*[=:]", tx)[0].strip()  # «TANQUE TORMENTA A pluvial = 100.47 m3…» → antes del «=»
+        salida.append(Texto(t.capa, corto if len(corto) >= 3 else tx, t.x, t.y, t.alto))
+    return salida
+
+
+def nombre_propuesto(pts, candidatos: list[Texto], hijas: list) -> str:
+    """El texto dentro del contorno (y fuera de las áreas interiores): capa de textos primero, luego letra más grande,
+    luego el más cercano al centro. Vacío si no hay ninguno (la persona lo escribe)."""
+    xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
+    dentro = [t for t in candidatos if x0 <= t.x <= x1 and y0 <= t.y <= y1 and _dentro(t.x, t.y, pts)
+              and not any(_dentro(t.x, t.y, h) for h in hijas)]
+    if not dentro:
+        return ""
+    t = min(dentro, key=lambda t: ("text" not in t.capa.lower(), -round(t.alto, 2), math.dist((cx, cy), (t.x, t.y))))
+    return t.texto[:60]
+
+
+def _nombres_de_planta_tipo(areas: list[Area], titulos) -> None:
+    """Las plantas tipo repiten las mismas áreas, pero el plano suele rotular solo una: un área sin nombre toma el de
+    la que tiene la misma superficie (±1 %) en la misma posición respecto al título de su planta (±1 m)."""
+    if not titulos:
+        return
+
+    def relativa(a: Area):
+        cx = sum(p[0] for p in a.pts) / len(a.pts); cy = sum(p[1] for p in a.pts) / len(a.pts)
+        t = min(titulos, key=lambda t: (abs(t.x - cx), abs(t.y - cy)))
+        return cx - t.x, cy - t.y
+
+    con = [(a, relativa(a)) for a in areas if a.nombre]
+    for a in areas:
+        if a.nombre:
+            continue
+        r = relativa(a)
+        igual = [b for b, rb in con if b.plano == a.plano and abs(b.area - a.area) <= 0.01 * max(a.area, 0.01)
+                 and math.dist(r, rb) <= 1.0]
+        if igual:
+            a.nombre = igual[0].nombre

@@ -150,6 +150,48 @@ class FlujoObra(unittest.TestCase):
             self.assertEqual(O.carpeta(raro).parent, O.RAIZ.resolve())
 
 
+class Captura(unittest.TestCase):
+    """v0.2: un dedazo no llega a la cotización; nombres desde el plano; borrar solo lo trazado a mano."""
+
+    @classmethod
+    def setUpClass(cls):
+        ruta = TMP / "captura.dxf"
+        dxf_juguete(ruta)
+        O.crear("Prueba captura", prefijo="T")
+        cls.meta = O.agregar_plano("Prueba captura", "captura.dxf", ruta.read_bytes())
+
+    def test_limites(self):
+        malos = [{"altura": -1}, {"altura": 1e9}, {"altura": "abc"}, {"altura": float("nan")}, {"piezas": 999},
+                 {"piezas": 0}, {"piezas": 2.5}, {"perimetro_muro": -3}, {"perimetro_muro": 1000}]
+        antes = O.cargar("Prueba captura")["areas"]
+        for m in malos:
+            with self.assertRaises(ValueError, msg=str(m)):
+                O.actualizar_area("Prueba captura", "T-001", m)
+        self.assertEqual(O.cargar("Prueba captura")["areas"], antes)  # nada se guardó
+        r = O.actualizar_area("Prueba captura", "T-003", {"altura": 0.6, "piezas": 4, "perimetro_muro": 10})
+        self.assertAlmostEqual(r["cantidad"], (12 + 10 * 0.6) * 4, places=4)
+        O.actualizar_area("Prueba captura", "T-003", {"altura": 0.10, "perimetro_muro": 22.4})
+
+    def test_nombres(self):
+        nombres = {d["id"]: d["nombre"] for d in O.cargar("Prueba captura")["areas"]}
+        self.assertEqual(nombres["T-001"], "cocina")      # texto dentro de la azotea
+        self.assertEqual(nombres["T-002"], "")            # su etiqueta no es nombre
+        self.assertEqual(nombres["T-004"], "")            # baño sin texto: lo escribe la persona
+        nueva = O.nueva_area("Prueba captura", self.meta["id"], [[1, 1], [3, 1], [3, 3], [1, 3]], "PLANTA BAJA", "SIS-014")
+        self.assertEqual(nueva["nombre"], "cocina")
+        O.borrar_area("Prueba captura", nueva["id"])
+        self.assertNotIn(nueva["id"], {d["id"] for d in O.cargar("Prueba captura")["areas"]})
+
+    def test_borrar_solo_manual(self):
+        with self.assertRaises(ValueError):
+            O.borrar_area("Prueba captura", "T-001")
+
+    def test_exportar_cuenta_pendientes(self):
+        r = O.exportar_todo("Prueba captura")
+        self.assertEqual(r["pendientes"], 4)
+        self.assertEqual(r["filas"], 0)
+
+
 class Validacion(unittest.TestCase):
     def fila(self, **k):
         base = {c: "" for c in exportar.COLUMNAS}

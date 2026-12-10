@@ -3,7 +3,8 @@ CUANTIFICADOR SQ - guia de una pagina
 
 ABRIR
   Doble clic en el icono "Cuantificador SQ" del escritorio (o en "Cuantificador SQ.vbs").
-  Se abre en su propia ventana; al cerrarla se apaga. La primera vez, para crear el icono,
+  Se abre como programa propio (ventana nativa con su icono); al cerrarla se apaga.
+  Si esa ventana no se puede abrir, usa Microsoft Edge sin pestanas (mismo funcionamiento). La primera vez, para crear el icono,
   doble clic en "Crear icono en el escritorio.vbs".
   Si no abre: "Cuantificador SQ (con consola).bat" muestra el error en una ventana negra.
   No necesita internet ni instalar nada. Nada sale de esta computadora.
@@ -13,14 +14,18 @@ TRABAJAR UNA OBRA
   2. "Agregar planos DXF...": el plano del cliente (y, si existe, el medido anterior).
      Se guarda una COPIA; el archivo original nunca se modifica.
      Si llega en DWG: abrirlo en AutoCAD y GUARDARCOMO -> DXF.
-  3. Revisa cada area propuesta:  V = va,  N = no va,  C = por confirmar,  flechas = siguiente.
-     Corrige nombre (lo lee la app, max. 60 letras), nivel, sistema, altura y niveles.
+  3. Revisa cada area propuesta:  V = va,  N = no va,  C = por confirmar (y pasa sola a la siguiente).
+     Flechas = moverse.  Ctrl+Z = deshacer.  Arriba se ve "Revisadas X de N".
+     La lista va por planta: "Va a N" marca todas las pendientes de esa planta.
+     Filtros: planta, "Difieren" (no cuadra con la etiqueta de m2 del plano), "Sin nombre".
+     El nombre se propone con el texto del plano; corrigelo si hace falta (lo lee la app, max. 60).
+     Altura de 0 a 6 m y niveles de 1 a 60: fuera de eso la herramienta no lo acepta.
   4. Lo que falte:
      - "Clic en el cuarto" (tecla R): clic dentro de un cuarto cerrado y toma el contorno solo.
        Si se "sale" por una puerta, aleja un poco el plano o usa Trazar area.
      - "Trazar area" (tecla T): clic en cada esquina (se pega a las lineas), Enter para cerrar.
      - Arrastra los puntos rosas para corregir un contorno.
-  5. "Exportar para la app": crea en la carpeta de la obra
+  5. "Exportar para la app": si faltan areas por revisar o sin nombre, primero lo avisa. Crea en la carpeta de la obra
      - el CSV para Licitacion -> Importar medidas (ya revisado con las reglas de la app),
      - el Excel de cantidades,
      - el DXF con las areas marcadas (capa SQ-IMPER-MEDIDO) para archivar o mandar.
@@ -30,4 +35,5 @@ DONDE QUEDA TODO
   Una version nueva del programa se descomprime encima: las obras no se tocan.
 
 SI ALGO FALLA
-  La ventana negra dice el error. Toma foto y mandala.
+  Abre registro.txt (Documentos\Cuantificador SQ) o usa "Cuantificador SQ (con consola).bat":
+  la ventana negra dice el error. Toma foto y mandala.

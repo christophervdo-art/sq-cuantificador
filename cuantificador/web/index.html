@@ -17,6 +17,10 @@ header{display:flex;align-items:center;gap:12px;padding:8px 14px;background:var(
 header h1{font-size:17px;margin:0 8px 0 0;font-weight:600}
 header .v{opacity:.7;font-size:12px}
 header select,header button{min-height:34px}
+header button.pri{background:#fff;border-color:#fff;color:var(--ac);font-weight:600}
+#avance{display:flex;align-items:center;gap:8px;font-size:13px;font-variant-numeric:tabular-nums}
+#avance .b{width:120px;height:6px;border-radius:3px;background:rgba(255,255,255,.25);overflow:hidden}
+#avance .b i{display:block;height:100%;background:#fff;width:0}
 main{display:grid;grid-template-columns:400px minmax(0,1fr);min-height:0}
 aside{background:var(--panel);border-right:1px solid var(--rule);display:flex;flex-direction:column;min-height:0}
 .sec{padding:10px 14px;border-bottom:1px solid var(--rule)}
@@ -34,9 +38,18 @@ input,select,textarea{border:1px solid var(--rule);border-radius:6px;padding:5px
 .filtros button{min-height:28px;padding:0 8px;font-size:12px}
 .filtros button[aria-pressed=true]{background:var(--ac2);border-color:var(--ac);color:var(--ac);font-weight:600}
 #lista{overflow:auto;flex:1;min-height:120px}
-.it{display:grid;grid-template-columns:8px 1fr auto;gap:8px;padding:7px 14px;border-bottom:1px solid var(--rule);cursor:pointer;align-items:center}
+.it{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:8px;padding:7px 14px;border-bottom:1px solid var(--rule);cursor:pointer;align-items:center}
+.it .t{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.it .falta{color:var(--conf);font-style:italic;font-weight:400}
+.gr{display:flex;align-items:center;gap:8px;padding:6px 14px;background:#eef2f3;border-bottom:1px solid var(--rule);font-size:12px;position:sticky;top:0;z-index:1}
+.gr b{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.gr button{min-height:26px;padding:0 8px;font-size:12px}
+details#secObra>summary{cursor:pointer;padding:10px 14px;font-size:13px;color:var(--mut);border-bottom:1px solid var(--rule);list-style-position:inside}
+details#secObra>summary b{color:var(--ink)}
+.fila2{display:flex;gap:6px;margin-top:6px}
+.fila2 select{flex:1}
 .it:hover{background:#f7fafa}.it.sel{background:var(--ac2)}
-.it .e{width:8px;height:28px;border-radius:2px}
+.it .e{width:20px;height:20px;border-radius:4px;color:#fff;font:600 11px/20px "Segoe UI",sans-serif;text-align:center}
 .it b{font-weight:600}.it small{color:var(--mut);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .it .q{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
 .tot{font-size:13px;font-variant-numeric:tabular-nums}
@@ -45,7 +58,7 @@ input,select,textarea{border:1px solid var(--rule);border-radius:6px;padding:5px
 #cv{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
 #cv.trazo{cursor:crosshair}
 .flota{position:absolute;background:var(--panel);border:1px solid var(--rule);border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.08)}
-#ficha{right:12px;top:12px;width:340px;padding:12px;max-height:calc(100% - 24px);overflow:auto;display:none}
+#ficha{right:12px;top:12px;width:min(340px,42%);padding:12px;max-height:calc(100% - 24px);overflow:auto;display:none}
 #ficha h3{margin:0 0 2px;font-size:16px}
 #ficha .cant{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;margin:6px 0 2px}
 #ficha .calc{color:var(--mut);font-size:12px}
@@ -59,9 +72,16 @@ input,select,textarea{border:1px solid var(--rule);border-radius:6px;padding:5px
 .est .cf[aria-pressed=true]{background:var(--conf);border-color:var(--conf);color:#fff}
 #barra{left:12px;bottom:12px;padding:6px 10px;font-size:12px;color:var(--mut);display:flex;gap:10px;align-items:center}
 #herr{left:12px;top:12px;padding:6px;display:flex;gap:6px}
-#msg{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#15191d;color:#fff;padding:10px 16px;border-radius:8px;display:none;max-width:80vw;z-index:9}
+#msg{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);background:#15191d;color:#fff;padding:10px 16px;border-radius:8px;display:none;max-width:80vw;z-index:9}
 [hidden]{display:none!important}
 #vacio{position:absolute;inset:0;display:grid;place-items:center;color:var(--mut);text-align:center;padding:40px}
+#vacio .carga{width:260px;height:6px;border-radius:3px;background:var(--rule);overflow:hidden;margin:14px auto 0;position:relative}
+#vacio .carga i{position:absolute;inset:0 auto 0 0;width:35%;background:var(--ac);border-radius:3px;animation:ir 1.3s ease-in-out infinite}
+@keyframes ir{from{left:-35%}to{left:100%}}
+@media (prefers-reduced-motion:reduce){#vacio .carga i{animation:none;width:100%;opacity:.4}}
+#exp label{display:block;font-size:12px;color:var(--mut);margin-top:10px}
+#exp label input{width:100%;font-size:14px;color:var(--ink)}
+.aviso-p{background:#fff6ea;border:1px solid #f0d2a8;border-radius:8px;padding:10px 12px;margin:10px 0}
 #exp{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:8;place-items:center}
 #exp .caja{background:#fff;border-radius:10px;padding:18px;width:min(560px,92vw);max-height:80vh;overflow:auto}
 .err{color:var(--no)}
@@ -74,36 +94,40 @@ kbd{font:12px ui-monospace,monospace;border:1px solid var(--rule);border-radius:
   <label class="fila" style="gap:6px">Obra <select id="obraSel" aria-label="Obra"></select></label>
   <button id="nuevaObra">Nueva obra</button>
   <span style="flex:1"></span>
+  <span id="avance" hidden><span id="avTxt"></span><span class="b"><i id="avBar"></i></span></span>
   <button class="pri" id="btnExportar" disabled>Exportar para la app</button>
   <span class="v">v__VERSION__</span>
 </header>
 <main>
 <aside>
-  <div class="sec" id="secDatos" hidden>
+  <details id="secObra" open hidden><summary id="resObra">Obra y planos</summary>
+  <div class="sec" id="secDatos">
     <div class="fila"><label style="flex:1">Proyecto<br><input id="proyecto" style="width:100%"></label><label style="width:130px">Folio de la cotización<br><input id="folio" style="width:100%" placeholder="COT-…"></label></div>
   </div>
-  <div class="sec" id="secPlanos" hidden>
+  <div class="sec" id="secPlanos">
     <h2>Planos (copias; el original no se toca)</h2>
     <div class="planos" id="planos"></div>
     <div class="fila" style="margin-top:6px"><label class="fila"><button id="btnAgregar">Agregar planos DXF…</button><input type="file" id="archivos" accept=".dxf" multiple hidden></label><span id="carga" style="color:var(--mut);font-size:12px"></span></div>
   </div>
+  </details>
   <div class="sec" id="secFiltros" hidden>
     <div class="fila" style="margin-bottom:6px"><input id="buscar" placeholder="Buscar ID, planta o nombre" style="flex:1"></div>
     <div class="filtros" id="filtros"></div>
+    <div class="fila2"><select id="fPlanta" aria-label="Planta"></select><button id="fDifiere" aria-pressed="false" title="La cantidad no cuadra con la etiqueta de m² del plano">Difieren</button><button id="fSinNombre" aria-pressed="false" title="Áreas sin nombre: la app recibiría solo el ID">Sin nombre</button></div>
   </div>
   <div id="lista"></div>
   <div class="sec tot" id="totales"></div>
 </aside>
 <section id="zona">
   <canvas id="cv"></canvas>
-  <div id="vacio">Crea o elige una obra y agrega sus planos DXF.<br>Puedes abrir el original y el medido para verlos encimados.</div>
+  <div id="vacio"><div id="vacioTxt">Crea o elige una obra y agrega sus planos DXF.<br>Puedes abrir el original y el medido para verlos encimados.</div></div>
   <div class="flota" id="herr" hidden>
     <button id="btnRellenar" title="Clic dentro de un cuarto cerrado y la herramienta toma su contorno (tecla R)">Clic en el cuarto</button>
     <button id="btnTrazar" title="Clic para cada vértice; Enter o doble clic para cerrar; Esc cancela (tecla T)">Trazar área</button>
     <button id="btnEncuadrar">Ver todo</button>
   </div>
   <div class="flota" id="ficha"></div>
-  <div class="flota" id="barra" hidden><span id="info"></span><span><kbd>V</kbd> va · <kbd>N</kbd> no va · <kbd>C</kbd> por confirmar · <kbd>↑</kbd><kbd>↓</kbd> siguiente</span></div>
+  <div class="flota" id="barra" hidden><span id="info"></span><span><kbd>V</kbd> va · <kbd>N</kbd> no va · <kbd>C</kbd> por confirmar (y pasa a la siguiente) · <kbd>↑</kbd><kbd>↓</kbd> moverse · <kbd>Ctrl</kbd>+<kbd>Z</kbd> deshacer</span></div>
 </section>
 </main>
 <div id="exp"><div class="caja" id="expCaja"></div></div>
@@ -117,6 +141,11 @@ const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const EST = { pendiente: ['Pendiente', 'var(--pend)'], va: ['Va', 'var(--va)'], no_va: ['No va', 'var(--no)'], por_confirmar: ['Por confirmar', 'var(--conf)'] };
 const COLORES_PLANO = ['#5b6670', '#2f7de1', '#c46a00', '#2e9e5b'];
 let obra = null, segs = {}, visibles = {}, sel = null, filtro = 'todas', view = null, trazo = null, arrastre = null;
+let fPlanta = '', fDifiere = false, fSinNombre = false;
+const deshacer = []; // pila de cambios: [{ id, prev } | { id, borrar: true }]
+const difiere = (a) => a.cantidad_plano != null && Math.abs(a.cantidad / Math.max(a.piezas, 1) - a.cantidad_plano) > 0.01;
+const sinNombre = (a) => !String(a.nombre || '').trim();
+const LETRA = { pendiente: '·', va: 'V', no_va: 'N', por_confirmar: 'C' };
 
 async function api(ruta, opc = {}) {
   const r = await fetch('/api/' + ruta, { ...opc, headers: { 'X-Llave': LLAVE, ...(opc.headers || {}) } });
@@ -135,24 +164,38 @@ async function cargarObras(elegir) {
   if (ult && d.obras.some((o) => o.nombre === ult)) { $('obraSel').value = ult; await abrirObra(ult); }
 }
 $('obraSel').onchange = () => abrirObra($('obraSel').value);
-$('nuevaObra').onclick = async () => {
-  const nombre = (window.prompt ? prompt('Nombre de la obra (p. ej. «BSL Barrio Santa Lucía»):') : '') || '';
-  if (!nombre.trim()) return;
-  const prefijo = (prompt('Prefijo de los ID (p. ej. BSL):') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-  try { const o = await api('obras', { method: 'POST', body: JSON.stringify({ nombre, prefijo }) }); await cargarObras(o.nombre); } catch (e) { aviso(e.message); }
+function modal(html) { $('expCaja').innerHTML = html; $('exp').style.display = 'grid'; const f = $('expCaja').querySelector('input,button.pri'); f && f.focus(); }
+function cerrarModal() { $('exp').style.display = 'none'; }
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('exp').style.display === 'grid') cerrarModal(); });
+$('exp').addEventListener('mousedown', (e) => { if (e.target === $('exp')) cerrarModal(); });
+$('nuevaObra').onclick = () => {
+  modal(`<h3 style="margin-top:0">Nueva obra</h3><form id="fObra">
+    <label>Nombre de la obra<input id="nNombre" maxlength="60" placeholder="p. ej. BSL Barrio Santa Lucía" required></label>
+    <label>Prefijo de los ID (hasta 6 letras o números)<input id="nPref" maxlength="6" placeholder="p. ej. BSL"></label>
+    <p id="nErr" class="err"></p>
+    <div class="fila"><button class="pri" type="submit">Crear obra</button><button type="button" id="nCanc">Cancelar</button></div></form>`);
+  $('nNombre').oninput = () => { if (!$('nPref').dataset.tocado) $('nPref').value = $('nNombre').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4); };
+  $('nPref').oninput = () => { $('nPref').dataset.tocado = 1; $('nPref').value = $('nPref').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); };
+  $('nCanc').onclick = cerrarModal;
+  $('fObra').onsubmit = async (e) => {
+    e.preventDefault();
+    try { const o = await api('obras', { method: 'POST', body: JSON.stringify({ nombre: $('nNombre').value, prefijo: $('nPref').value }) }); cerrarModal(); await cargarObras(o.nombre); }
+    catch (err) { $('nErr').textContent = err.message; }
+  };
 };
 async function abrirObra(nombre) {
   if (!nombre) return;
   localStorage.setItem('obra', nombre);
   obra = await api('obras/' + encodeURIComponent(nombre));
-  segs = {}; sel = null; view = null;
+  segs = {}; sel = null; view = null; deshacer.length = 0; fPlanta = '';
   for (const p of obra.planos) { visibles[p.id] = visibles[p.id] ?? true; segs[p.id] = new Float32Array(await api(`obras/${encodeURIComponent(nombre)}/seg/${p.id}`)); }
-  for (const id of ['secDatos', 'secPlanos', 'secFiltros', 'herr', 'barra']) $(id).hidden = false;
+  for (const id of ['secObra', 'secFiltros', 'barra', 'avance']) $(id).hidden = false;
+  $('secObra').open = !obra.planos.length;
   $('proyecto').value = obra.proyecto || ''; $('folio').value = obra.folio || '';
   $('btnExportar').disabled = false;
   pintarTodo(); encuadrar();
 }
-for (const id of ['proyecto', 'folio']) $(id).onchange = async () => { if (!obra) return; obra[id] = $(id).value; await api(`obras/${encodeURIComponent(obra.nombre)}/datos`, { method: 'POST', body: JSON.stringify({ [id]: $(id).value }) }); aviso('Guardado'); };
+for (const id of ['proyecto', 'folio']) $(id).onchange = async () => { if (!obra) return; obra[id] = $(id).value; await api(`obras/${encodeURIComponent(obra.nombre)}/datos`, { method: 'POST', body: JSON.stringify({ [id]: $(id).value }) }); pintarTotales(); aviso('Guardado'); };
 
 // ---------- Planos ----------
 $('btnAgregar').onclick = () => $('archivos').click();
@@ -160,13 +203,16 @@ $('archivos').onchange = async (e) => {
   for (const f of e.target.files) {
     if (!/\.dxf$/i.test(f.name)) { aviso(`${f.name} no es DXF. Guárdalo como DXF en AutoCAD.`); continue; }
     $('carga').textContent = `Leyendo ${f.name} (${fmt(f.size / 1048576, 1)} MB)…`;
+    $('vacio').hidden = false; $('cv').style.visibility = 'hidden';
+    $('vacioTxt').innerHTML = `Leyendo <b>${esc(f.name)}</b> (${fmt(f.size / 1048576, 1)} MB)…<br><small>Un plano grande tarda de 15 a 40 segundos.</small><div class="carga"><i></i></div>`;
     const t = performance.now();
     try {
       const m = await api(`obras/${encodeURIComponent(obra.nombre)}/planos?nombre=${encodeURIComponent(f.name)}`, { method: 'POST', body: await f.arrayBuffer() });
       aviso(`${f.name}: ${fmt(m.entidades, 0)} entidades, ${m.areas_propuestas} áreas propuestas en ${fmt((performance.now() - t) / 1000, 1)} s.`, 6000);
     } catch (err) { aviso(`${f.name}: ${err.message}`, 8000); }
   }
-  $('carga').textContent = ''; e.target.value = '';
+  $('carga').textContent = ''; e.target.value = ''; $('cv').style.visibility = '';
+  $('vacioTxt').innerHTML = 'Agrega los planos DXF de la obra.<br>Puedes abrir el original y el medido para verlos encimados.';
   await abrirObra(obra.nombre);
 };
 function pintarPlanos() {
@@ -179,18 +225,44 @@ const FILTROS = [['todas', 'Todas'], ['pendiente', 'Pendientes'], ['va', 'Va'], 
 function areasVisibles() {
   const q = $('buscar').value.trim().toLowerCase();
   const planosVis = new Set(obra.planos.filter((p) => visibles[p.id]).map((p) => p.archivo));
-  return obra.areas.filter((a) => planosVis.has(a.plano) && (filtro === 'todas' || a.estado === filtro) && (!q || `${a.id} ${a.planta} ${a.nombre}`.toLowerCase().includes(q)));
+  return obra.areas.filter((a) => planosVis.has(a.plano) && (filtro === 'todas' || a.estado === filtro) && (!q || `${a.id} ${a.planta} ${a.nombre}`.toLowerCase().includes(q))
+    && (!fPlanta || a.planta === fPlanta) && (!fDifiere || difiere(a)) && (!fSinNombre || (sinNombre(a) && a.estado !== 'no_va')));
 }
+$('fPlanta').onchange = () => { fPlanta = $('fPlanta').value; pintarLista(); };
+$('fDifiere').onclick = () => { fDifiere = !fDifiere; pintarFiltros(); pintarLista(); };
+$('fSinNombre').onclick = () => { fSinNombre = !fSinNombre; pintarFiltros(); pintarLista(); };
 function pintarFiltros() {
   const n = (e) => obra.areas.filter((a) => e === 'todas' || a.estado === e).length;
   $('filtros').innerHTML = FILTROS.map(([k, t]) => `<button data-f="${k}" aria-pressed="${filtro === k}">${t} ${n(k)}</button>`).join('');
   for (const b of $('filtros').querySelectorAll('button')) b.onclick = () => { filtro = b.dataset.f; pintarFiltros(); pintarLista(); };
+  const plantas = [...new Set(obra.areas.map((a) => a.planta))];
+  if (fPlanta && !plantas.includes(fPlanta)) fPlanta = '';
+  $('fPlanta').innerHTML = `<option value="">Todas las plantas</option>` + plantas.map((p) => `<option ${p === fPlanta ? 'selected' : ''}>${esc(p)}</option>`).join('');
+  $('fDifiere').textContent = `Difieren ${obra.areas.filter(difiere).length}`; $('fDifiere').setAttribute('aria-pressed', fDifiere);
+  $('fSinNombre').textContent = `Sin nombre ${obra.areas.filter((a) => sinNombre(a) && a.estado !== 'no_va').length}`; $('fSinNombre').setAttribute('aria-pressed', fSinNombre);
+  $('fDifiere').style.cssText = $('fSinNombre').style.cssText = 'min-height:32px;font-size:12px';
 }
 $('buscar').oninput = () => pintarLista();
 function pintarLista() {
-  const L = areasVisibles();
-  $('lista').innerHTML = L.map((a) => `<div class="it${sel === a.id ? ' sel' : ''}" data-id="${esc(a.id)}"><span class="e" style="background:${EST[a.estado][1]}"></span><span><b>${esc(a.id)}</b> ${esc(a.nombre)}<small>${esc(a.planta)} · ${esc(a.sistema || 'sin sistema')}${a.piezas > 1 ? ' · ×' + a.piezas : ''}</small></span><span class="q">${fmt(a.cantidad)} m²</span></div>`).join('') || '<p style="padding:14px;color:var(--mut)">Nada con este filtro.</p>';
+  const L = areasVisibles(), grupos = new Map();
+  for (const a of L) { if (!grupos.has(a.planta)) grupos.set(a.planta, []); grupos.get(a.planta).push(a); }
+  let h = '';
+  for (const [planta, xs] of grupos) {
+    const pend = xs.filter((a) => a.estado === 'pendiente').length;
+    const sub = xs.filter((a) => a.estado === 'va' || a.estado === 'por_confirmar').reduce((s, a) => s + a.cantidad, 0);
+    h += `<div class="gr"><b title="${esc(planta)}">${esc(planta)}</b><span>${xs.length} · ${fmt(sub)} m²</span>${pend ? `<button data-planta="${esc(planta)}" title="Marca «Va» las ${pend} pendientes de esta planta (Ctrl+Z deshace)">Va a ${pend}</button>` : ''}</div>`;
+    h += xs.map((a) => `<div class="it${sel === a.id ? ' sel' : ''}" data-id="${esc(a.id)}"><span class="e" style="background:${EST[a.estado][1]}" title="${EST[a.estado][0]}">${LETRA[a.estado]}</span><span class="t"><b>${esc(a.id)}</b> ${sinNombre(a) ? '<span class="falta">sin nombre</span>' : esc(a.nombre)}${difiere(a) ? ' <span style="color:var(--conf)" title="Difiere de la etiqueta del plano">≠</span>' : ''}<small>${esc(a.sistema || 'sin sistema')}${a.piezas > 1 ? ' · ×' + a.piezas + ' niveles' : ''}</small></span><span class="q">${fmt(a.cantidad)} m²</span></div>`).join('');
+  }
+  $('lista').innerHTML = h || '<p style="padding:14px;color:var(--mut)">Nada con este filtro.</p>';
   for (const d of $('lista').querySelectorAll('.it')) d.onclick = () => seleccionar(d.dataset.id, true);
+  for (const b of $('lista').querySelectorAll('.gr button')) b.onclick = () => vaATodas(b.dataset.planta);
+}
+async function vaATodas(planta) {
+  const xs = areasVisibles().filter((a) => a.planta === planta && a.estado === 'pendiente');
+  const hechos = [];
+  for (const a of xs) { if (await cambiar(a.id, { estado: 'va' }, { registrar: false })) hechos.push({ id: a.id, prev: { estado: 'pendiente' } }); }
+  if (hechos.length) deshacer.push(hechos);
+  aviso(`${hechos.length} áreas de ${planta} marcadas «Va». Ctrl+Z deshace.`);
 }
 function pintarTotales() {
   const t = {};
@@ -198,10 +270,16 @@ function pintarTotales() {
     const g = a.estado === 'por_confirmar' ? 'Por confirmar' : ({ base: 'Base', opcional: 'Opcional', por_confirmar: 'Por confirmar' })[a.grupo];
     const k = `${a.sistema || 'sin sistema'} · ${g}`; t[k] = (t[k] || 0) + a.cantidad;
   }
-  const pend = obra.areas.filter((a) => a.estado === 'pendiente').length;
-  $('totales').innerHTML = `<h2 style="margin:0 0 4px;font-size:12px;color:var(--mut)">Aprobado (va + por confirmar) · ${pend} pendientes</h2>` + (Object.entries(t).sort().map(([k, v]) => `<div><span>${esc(k)}</span><b>${fmt(v)} m²</b></div>`).join('') || '<small style="color:var(--mut)">Marca áreas con «Va» para ver totales.</small>');
+  const n = obra.areas.length, pend = obra.areas.filter((a) => a.estado === 'pendiente').length, rev = n - pend;
+  const ok = obra.areas.filter((a) => a.estado === 'va' || a.estado === 'por_confirmar');
+  const total = ok.reduce((s, a) => s + a.cantidad, 0);
+  $('totales').innerHTML = `<h2 style="margin:0 0 4px;font-size:12px;color:var(--mut)">Aprobado (va + por confirmar) · ${pend} pendientes</h2>` + (Object.entries(t).sort().map(([k, v]) => `<div><span>${esc(k)}</span><b>${fmt(v)} m²</b></div>`).join('') + (ok.length ? `<div style="border-top:1px solid var(--rule);margin-top:4px;padding-top:4px"><span>Total · ${ok.length} partidas</span><b>${fmt(total)} m²</b></div>` : '') || '<small style="color:var(--mut)">Marca áreas con «Va» para ver totales.</small>');
+  $('avTxt').textContent = `Revisadas ${rev} de ${n}`; $('avBar').style.width = (n ? 100 * rev / n : 0) + '%';
+  const pl = obra.planos.length;
+  $('resObra').innerHTML = `<b>${esc(obra.proyecto || obra.nombre)}</b>${obra.folio ? ' · ' + esc(obra.folio) : ''} · ${pl} plano${pl === 1 ? '' : 's'} · ${n} áreas`;
 }
-function pintarTodo() { pintarPlanos(); pintarFiltros(); pintarLista(); pintarTotales(); pintarFicha(); dibujar(true); $('vacio').hidden = !!obra.planos.length; }
+function pintarTodo() { pintarPlanos(); pintarFiltros(); pintarLista(); pintarTotales(); pintarFicha(); dibujar(true); $('vacio').hidden = !!obra.planos.length; $('herr').hidden = !obra.planos.length;
+  if (!obra.planos.length) $('vacioTxt').innerHTML = 'Agrega los planos DXF de la obra (botón «Agregar planos DXF…» a la izquierda).<br>Puedes abrir el original y el medido para verlos encimados.'; }
 
 // ---------- Ficha ----------
 const areaSel = () => obra && obra.areas.find((a) => a.id === sel);
@@ -216,20 +294,23 @@ function pintarFicha() {
   if (!a) { f.style.display = 'none'; return; }
   const sis = obra.reglas.sistemas || {};
   const opciones = ['', ...Object.keys(sis)].map((k) => `<option value="${esc(k)}" ${a.sistema === k ? 'selected' : ''}>${k ? esc(k + ' · ' + sis[k].nombre) : '— sin sistema —'}</option>`).join('');
-  const difiere = a.cantidad_plano != null && Math.abs(a.cantidad / Math.max(a.piezas, 1) - a.cantidad_plano) > 0.01;
+  const dif = difiere(a), lejos = dif && Math.abs(a.cantidad / Math.max(a.piezas, 1) - a.cantidad_plano) > 0.2 * a.cantidad_plano;
+  const d2 = (v) => Number(v || 0).toFixed(2);
   f.style.display = 'block';
   f.innerHTML = `<h3>${esc(a.id)}</h3><div class="calc">${esc(a.origen)}</div>
     <div class="cant">${fmt(a.cantidad)} m²</div>
     <div class="calc">(${fmt(a.area)} m²${a.descuento ? ' − ' + fmt(a.descuento) + ' m² de áreas interiores' : ''} + ${fmt(a.perimetro_muro)} m × ${fmt(a.altura)} m)${a.piezas > 1 ? ' × ' + a.piezas + ' niveles' : ''}</div>
-    ${a.cantidad_plano != null ? `<div class="calc" ${difiere ? 'style="color:var(--conf);font-weight:600"' : ''}>Etiqueta en el plano: ${fmt(a.cantidad_plano)} m² por nivel${difiere ? ' (difiere)' : ''}</div>` : ''}
+    ${a.cantidad_plano != null ? `<div class="calc" ${dif ? `style="color:${lejos ? 'var(--no)' : 'var(--conf)'};font-weight:600"` : ''}>Etiqueta en el plano: ${fmt(a.cantidad_plano)} m² por nivel${dif ? ` (difiere ${fmt(a.cantidad / Math.max(a.piezas, 1) - a.cantidad_plano)} m²${lejos ? ', más de 20 %' : ''})` : ''}</div>` : ''}
     <div class="est"><button class="va" data-e="va" aria-pressed="${a.estado === 'va'}">Va</button><button class="no" data-e="no_va" aria-pressed="${a.estado === 'no_va'}">No va</button><button class="cf" data-e="por_confirmar" aria-pressed="${a.estado === 'por_confirmar'}">Por confirmar</button></div>
     <label>Nombre del área (lo lee la app; máx. 60)<input data-k="nombre" maxlength="60" value="${esc(a.nombre)}" placeholder="p. ej. Terraza depto A"></label>
     <label>Nivel / planta<input data-k="planta" maxlength="60" value="${esc(a.planta)}"></label>
     <label>Sistema<select data-k="sistema">${opciones}</select></label>
     <label>Grupo<select data-k="grupo">${['base', 'opcional', 'por_confirmar'].map((g) => `<option value="${g}" ${a.grupo === g ? 'selected' : ''}>${({ base: 'Base', opcional: 'Opcional', por_confirmar: 'Por confirmar' })[g]}</option>`).join('')}</select></label>
-    <div class="dos"><label>Altura m<input data-k="altura" type="number" step="0.05" min="0" value="${a.altura}"></label><label>Perím. con muro m<input data-k="perimetro_muro" type="number" step="0.01" min="0" value="${a.perimetro_muro}"></label><label>Niveles<input data-k="piezas" type="number" step="1" min="1" value="${a.piezas}"></label></div>
+    <div class="dos"><label>Altura (m)<input data-k="altura" type="number" step="0.05" min="0" max="6" value="${d2(a.altura)}"></label><label title="Perímetro con muro, donde sube la impermeabilización">Muro (m)<input data-k="perimetro_muro" type="number" step="0.01" min="0" value="${d2(a.perimetro_muro)}"></label><label>Niveles<input data-k="piezas" type="number" step="1" min="1" max="60" value="${a.piezas}"></label></div>
     <div class="calc" style="margin-top:4px">Perímetro total ${fmt(a.perimetro)} m. Arrastra los vértices en el plano para corregir el contorno.</div>
-    <label>Nota<textarea data-k="nota" rows="2">${esc(a.nota)}</textarea></label>`;
+    <label>Nota<textarea data-k="nota" rows="2">${esc(a.nota)}</textarea></label>
+    ${a.manual ? '<div class="fila" style="margin-top:10px"><button id="btnBorrar" style="color:var(--no)">Borrar esta área (trazada a mano)</button></div>' : ''}`;
+  if ($('btnBorrar')) $('btnBorrar').onclick = () => borrarArea(a.id);
   for (const b of f.querySelectorAll('.est button')) b.onclick = () => cambiar(a.id, { estado: a.estado === b.dataset.e ? 'pendiente' : b.dataset.e });
   for (const i of f.querySelectorAll('[data-k]')) i.onchange = () => cambiar(a.id, { [i.dataset.k]: i.type === 'number' ? Number(i.value) : i.value });
 }
@@ -239,19 +320,55 @@ function conCifras(d) {
   if (otras) for (const a of obra.areas) if (otras[a.id]) [a.descuento, a.area_neta, a.cantidad] = otras[a.id];
   return d;
 }
-async function cambiar(id, cambios) {
+async function cambiar(id, cambios, opc = {}) {
+  const a0 = obra.areas.find((a) => a.id === id);
+  const prev = opc.prev || Object.fromEntries(Object.keys(cambios).map((k) => [k, JSON.parse(JSON.stringify(a0[k] ?? ''))]));
   try {
     const d = await api(`obras/${encodeURIComponent(obra.nombre)}/areas/${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify(cambios) });
     const i = obra.areas.findIndex((a) => a.id === id); obra.areas[i] = conCifras(d);
-    pintarFiltros(); pintarLista(); pintarTotales(); pintarFicha(); dibujar();
+    if (opc.registrar !== false) deshacer.push([{ id, prev }]);
+    if (!opc.callado) { pintarFiltros(); pintarLista(); pintarTotales(); pintarFicha(); dibujar(); }
+    return true;
+  } catch (e) {
+    if (opc.prev && prev.pts) a0.pts = prev.pts; // el vértice regresa a donde estaba
+    aviso(e.message, 6000); pintarFicha(); dibujar(); return false;
+  }
+}
+async function borrarArea(id) {
+  try {
+    const d = await api(`obras/${encodeURIComponent(obra.nombre)}/areas/${encodeURIComponent(id)}/borrar`, { method: 'POST' });
+    obra.areas = obra.areas.filter((a) => a.id !== id); conCifras(d); sel = null;
+    pintarFiltros(); pintarLista(); pintarTotales(); pintarFicha(); dibujar(); aviso(`${id} borrada.`);
   } catch (e) { aviso(e.message); }
 }
+async function deshacerUltimo() {
+  const paso = deshacer.pop();
+  if (!paso) { aviso('No hay nada que deshacer.'); return; }
+  for (const x of paso) {
+    if (x.borrar) await borrarArea(x.id);
+    else await cambiar(x.id, x.prev, { registrar: false, callado: paso.length > 1 });
+  }
+  pintarFiltros(); pintarLista(); pintarTotales(); pintarFicha(); dibujar();
+  if (paso.length === 1 && !paso[0].borrar && obra.areas.some((a) => a.id === paso[0].id)) seleccionar(paso[0].id, false);
+  aviso('Deshecho.', 1500);
+}
+// La siguiente área por revisar después de la actual (si no hay pendientes, la que sigue en la lista).
+function siguienteDe(id) {
+  const L = areasVisibles(), i = L.findIndex((x) => x.id === id);
+  const resto = [...L.slice(i + 1), ...L.slice(0, Math.max(i, 0))];
+  return (resto.find((x) => x.estado === 'pendiente' && x.id !== id) || L[i + 1] || null)?.id;
+}
 document.addEventListener('keydown', (e) => {
-  if (!obra || e.target.closest('input,textarea,select')) return;
+  if (!obra || e.target.closest('input,textarea,select') || $('exp').style.display === 'grid') return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); deshacerUltimo(); return; }
   if (trazo) { if (e.key === 'Escape') { trazo = null; $('cv').classList.remove('trazo'); dibujar(); } if (e.key === 'Enter') cerrarTrazo(); return; }
   const a = areaSel();
   const mapa = { v: 'va', n: 'no_va', c: 'por_confirmar' };
-  if (a && mapa[e.key.toLowerCase()]) { cambiar(a.id, { estado: mapa[e.key.toLowerCase()] }); e.preventDefault(); return; }
+  if (a && mapa[e.key.toLowerCase()] && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault(); const sig = siguienteDe(a.id);
+    cambiar(a.id, { estado: mapa[e.key.toLowerCase()] }).then((ok) => { if (ok && sig) seleccionar(sig, true); });
+    return;
+  }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     const L = areasVisibles(); if (!L.length) return;
     let i = L.findIndex((x) => x.id === sel); i = e.key === 'ArrowDown' ? Math.min(L.length - 1, i + 1) : Math.max(0, i - 1);
@@ -312,10 +429,10 @@ function dibujar(completo) {
   for (const a of obra.areas) {
     if (!planosVis.has(a.plano) || a.estado === 'no_va' && a.id !== sel) continue;
     ctx.beginPath(); a.pts.forEach(([x, y], i) => { const [px, py] = aPantalla(x, y); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }); ctx.closePath();
-    const c = a.estado === 'por_confirmar' || a.grupo === 'por_confirmar' ? '#c46a00' : colorSis(a.sistema);
+    const c = a.estado === 'no_va' ? '#8a96a1' : a.estado === 'por_confirmar' || a.grupo === 'por_confirmar' ? '#c46a00' : colorSis(a.sistema);
     ctx.globalAlpha = a.estado === 'pendiente' ? 0.12 : 0.28; ctx.fillStyle = c; ctx.fill();
     ctx.globalAlpha = 1; ctx.lineWidth = a.id === sel ? 2.5 : 1; ctx.strokeStyle = a.id === sel ? '#e0007a' : c;
-    ctx.setLineDash(a.estado === 'pendiente' ? [4, 3] : []); ctx.stroke(); ctx.setLineDash([]);
+    ctx.setLineDash(a.estado === 'pendiente' || a.estado === 'no_va' ? [4, 3] : []); ctx.stroke(); ctx.setLineDash([]);
     if (view.k > 4) { const [cx, cy] = aPantalla(a.pts.reduce((s, p) => s + p[0], 0) / a.pts.length, a.pts.reduce((s, p) => s + p[1], 0) / a.pts.length); ctx.fillStyle = '#15191d'; ctx.font = '11px Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(a.id, cx, cy); }
   }
   const a = areaSel();
@@ -346,7 +463,7 @@ cv.addEventListener('pointerdown', (e) => {
   if (trazo) { trazo.pts.push(iman(px, py)); dibujar(); return; }
   if (relleno) { relleno = false; cv.classList.remove('trazo'); rellenarEn(px, py); return; }
   const a = areaSel();
-  if (a) { const i = a.pts.findIndex(([x, y]) => { const [qx, qy] = aPantalla(x, y); return Math.hypot(qx - px, qy - py) < 8; }); if (i >= 0) { arrastre = { tipo: 'vertice', i, a }; return; } }
+  if (a) { const i = a.pts.findIndex(([x, y]) => { const [qx, qy] = aPantalla(x, y); return Math.hypot(qx - px, qy - py) < 8; }); if (i >= 0) { arrastre = { tipo: 'vertice', i, a, orig: a.pts.map((q) => [...q]) }; return; } }
   arrastre = { tipo: 'mover', x: e.clientX, y: e.clientY, movio: false, px, py };
 });
 cv.addEventListener('pointermove', (e) => {
@@ -358,7 +475,7 @@ cv.addEventListener('pointermove', (e) => {
 });
 cv.addEventListener('pointerup', (e) => {
   if (!arrastre) return; const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
-  if (arrastre.tipo === 'vertice') { arrastre.a.pts[arrastre.i] = iman(px, py); cambiar(arrastre.a.id, { pts: arrastre.a.pts }); }
+  if (arrastre.tipo === 'vertice') { arrastre.a.pts[arrastre.i] = iman(px, py); cambiar(arrastre.a.id, { pts: arrastre.a.pts }, { prev: { pts: arrastre.orig } }); }
   else if (!arrastre.movio) {
     const [x, y] = aPlano(px, py), planosVis = new Set(obra.planos.filter((p) => visibles[p.id]).map((p) => p.archivo));
     const dentro = (pts) => { let d = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) d = !d; } return d; };
@@ -488,26 +605,39 @@ async function crearArea(pid, pts) {
   const tit = (p.titulos || []).slice().sort((a, b) => Math.abs(a.x - cx) - Math.abs(b.x - cx))[0];
   try {
     const d = await api(`obras/${encodeURIComponent(obra.nombre)}/areas`, { method: 'POST', body: JSON.stringify({ plano: pid, pts, planta: tit ? tit.texto : 'Planta', sistema: Object.keys(obra.reglas.sistemas || {})[0] || '' }) });
-    obra.areas.push(conCifras(d)); pintarFiltros(); seleccionar(d.id, false); pintarTotales();
-    aviso(`${d.id} agregada: ${fmt(d.area)} m² de piso. Revisa el contorno, el sistema y la altura.`, 4000);
+    obra.areas.push(conCifras(d)); deshacer.push([{ id: d.id, borrar: true }]); pintarFiltros(); seleccionar(d.id, false); pintarTotales();
+    aviso(`${d.id} agregada${d.nombre ? ' («' + d.nombre + '»)' : ''}: ${fmt(d.area)} m² de piso. Revisa contorno, sistema y altura. Ctrl+Z la quita.`, 5000);
   } catch (e) { aviso(e.message); }
 }
 
 // ---------- Exportar ----------
-$('btnExportar').onclick = async () => {
+$('btnExportar').onclick = () => {
+  const pend = obra.areas.filter((a) => a.estado === 'pendiente'), van = obra.areas.filter((a) => a.estado === 'va' || a.estado === 'por_confirmar');
+  const sn = van.filter(sinNombre);
+  if (!pend.length && !sn.length) return exportar();
+  modal(`<h3 style="margin-top:0">Antes de exportar</h3>
+    ${pend.length ? `<div class="aviso-p"><b>Faltan ${pend.length} de ${obra.areas.length} áreas por revisar.</b><br>Solo se exportan las ${van.length} marcadas «Va» o «Por confirmar»; las pendientes quedan fuera de la cotización.</div>` : ''}
+    ${sn.length ? `<div class="aviso-p"><b>${sn.length} áreas que van no tienen nombre.</b><br>La app las recibirá con su ID (p. ej. ${esc(sn[0].id)}) como nombre del área.</div>` : ''}
+    <div class="fila">${pend.length ? '<button class="pri" id="irPend">Ir a la siguiente pendiente</button>' : '<button class="pri" id="irSn">Ponerles nombre</button>'}<button id="expIgual">Exportar de todos modos</button><button id="expCanc">Cancelar</button></div>`);
+  $('expCanc').onclick = cerrarModal;
+  $('expIgual').onclick = () => { cerrarModal(); exportar(); };
+  if ($('irPend')) $('irPend').onclick = () => { cerrarModal(); filtro = 'pendiente'; fDifiere = fSinNombre = false; pintarFiltros(); pintarLista(); seleccionar(pend[0].id, true); };
+  if ($('irSn')) $('irSn').onclick = () => { cerrarModal(); filtro = 'todas'; fSinNombre = true; pintarFiltros(); pintarLista(); seleccionar(sn[0].id, true); };
+};
+async function exportar() {
   $('btnExportar').disabled = true; aviso('Exportando…', 20000);
   try {
     const d = await api(`obras/${encodeURIComponent(obra.nombre)}/exportar`, { method: 'POST' });
     $('msg').style.display = 'none';
     $('expCaja').innerHTML = d.errores.length
       ? `<h3 class="err">No se exportó: hay que corregir</h3><ul>${d.errores.slice(0, 30).map((e) => `<li>${esc(e)}</li>`).join('')}</ul><button id="cerrarExp">Cerrar</button>`
-      : `<h3>Listo: ${d.filas} partidas</h3><p>El CSV ya pasó las mismas reglas que revisa la app al importar.</p><div class="tot">${Object.entries(d.totales).map(([k, v]) => `<div><span>${esc(k)}</span><b>${fmt(v)} m²</b></div>`).join('')}</div><p><b>Archivos</b> (en ${esc(d.carpeta)}):</p><ul>${d.archivos.map((a) => `<li>${esc(a)}</li>`).join('')}</ul><div class="fila"><button class="pri" id="abrirCarpeta">Abrir la carpeta</button><button id="cerrarExp">Cerrar</button></div>`;
-    $('exp').style.display = 'grid';
-    $('cerrarExp').onclick = () => $('exp').style.display = 'none';
+      : `<h3>Listo: ${d.filas} partidas</h3><p>El CSV ya pasó las mismas reglas que revisa la app al importar.${d.pendientes ? ` <b>${d.pendientes} áreas pendientes quedaron fuera.</b>` : ''}</p><div class="tot">${Object.entries(d.totales).map(([k, v]) => `<div><span>${esc(k)}</span><b>${fmt(v)} m²</b></div>`).join('')}</div><p><b>Archivos</b> (en ${esc(d.carpeta)}):</p><ul>${d.archivos.map((a) => `<li>${esc(a)}</li>`).join('')}</ul><div class="fila"><button class="pri" id="abrirCarpeta">Abrir la carpeta</button><button id="cerrarExp">Cerrar</button></div>`;
+    $('exp').style.display = 'grid'; ($('abrirCarpeta') || $('cerrarExp')).focus();
+    $('cerrarExp').onclick = cerrarModal;
     if ($('abrirCarpeta')) $('abrirCarpeta').onclick = () => api(`obras/${encodeURIComponent(obra.nombre)}/abrir-carpeta`, { method: 'POST' });
   } catch (e) { aviso(e.message, 8000); }
   $('btnExportar').disabled = false;
-};
+}
 cargarObras().catch((e) => aviso(e.message));
 // Solo lectura, para las pruebas de navegador.
 window.__sq = { get obra() { return obra; }, get view() { return view; } };

@@ -11,5 +11,12 @@
 - **Casos dorados:** BSL (cementicio 5,024.68, vehicular 678.47, SBS 607.52 m²), LH02 (SBS 790.0 base + 56.3 por
   confirmar), MOST F1 (pendiente de probar: áreas del sombreado del cliente).
 
-## Estado (9-dic-2026, v0.1.0, construida en la nube)
+## Estado (10-dic-2026, v0.2.0)
+Revisión de la pantalla (impeccable + break-ui + principios de Felix, 21/40) y sus arreglos: límites en el servidor
+(altura 0–6 m, niveles 1–60, muro ≤ perímetro), avance «Revisadas X de N», aviso de pendientes y sin nombre al exportar,
+V/N/C avanzan solas, Ctrl+Z, lista por planta con «Va a N», filtros planta/difieren/sin nombre, nombres propuestos con el
+texto del plano (BSL: 55 de 133; plantas tipo copian el nombre de la rotulada), borrar áreas trazadas a mano, ventana
+nativa con pywebview 6.2.1 (auditoría 🟡 aprobada por Christopher; Edge `--app` de respaldo).
+
+## Estado anterior (9-dic-2026, v0.1.0, construida en la nube)
 Ver `docs/revisiones/2026-12-09-reporte-nube.md`.

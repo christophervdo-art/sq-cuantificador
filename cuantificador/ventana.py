@@ -1,9 +1,10 @@
-"""Ventana propia de la herramienta (escritorio), sin pestañas ni barra de direcciones.
+"""Ventana propia de la herramienta (escritorio).
 
-En Windows se abre con Microsoft Edge en modo aplicación (`--app`), que ya viene en Windows: la herramienta
-aparece como un programa más en la barra de tareas. Usa un perfil propio de Edge (dentro de la carpeta del
-Cuantificador), así el proceso de la ventana es solo nuestro: al cerrar la ventana se apaga el servidor.
-Si no hay Edge (otro sistema), se abre el navegador de siempre.
+1. Ventana nativa (v0.2): pywebview con el motor WebView2 que ya trae Windows 11. Es un programa propio con su icono
+   en la barra de tareas; al cerrarla se apaga todo. Sin herramientas de desarrollador ni servidor de pywebview:
+   solo muestra la página local 127.0.0.1 que sirve `servidor.py`.
+2. Si pywebview o WebView2 no están: Microsoft Edge en modo aplicación (`--app`) con un perfil propio.
+3. Fuera de Windows: el navegador de siempre.
 """
 from __future__ import annotations
 
@@ -36,6 +37,26 @@ def abrir(url: str, perfil: Path) -> subprocess.Popen | None:
         ])
     webbrowser.open(url)
     return None
+
+
+def nativa(url: str, almacen: Path, icono: Path) -> bool:
+    """Abre la ventana nativa y espera a que se cierre. Regresa False si no se pudo abrir (se usa Edge)."""
+    if os.name != "nt" or os.environ.get("CUANTIFICADOR_SIN_NATIVA") == "1":
+        return False
+    try:
+        import ctypes
+
+        # Icono y agrupación propios en la barra de tareas (no la de Python).
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Selloquin.CuantificadorSQ")
+        import webview
+
+        almacen.mkdir(parents=True, exist_ok=True)
+        webview.create_window("Cuantificador SQ", url, width=1500, height=950, min_size=(1000, 650), text_select=True)
+        webview.start(gui="edgechromium", debug=False, private_mode=False, storage_path=str(almacen), icon=str(icono))
+        return True
+    except Exception as e:  # noqa: BLE001 (sin WebView2 o sin pywebview: se usa Edge)
+        print(f"Ventana nativa no disponible ({type(e).__name__}: {e}); se abre con Edge.")
+        return False
 
 
 def aviso(texto: str) -> None:
