@@ -44,5 +44,143 @@
     "cuarto_maquinas": 0.4
   },
   "elaboro": "Christopher",
-  "_colores": "Colores ACI de la capa SQ-IMPER-MEDIDO usados en BSL/LH02: 4 cian = cementicio, 6 magenta = SBS, 200 morado = vehicular, 40 naranja = Por confirmar."
+  "_colores": "Colores ACI de la capa SQ-IMPER-MEDIDO usados en BSL/LH02: 4 cian = cementicio, 6 magenta = SBS, 200 morado = vehicular, 40 naranja = Por confirmar.",
+  "_zonas": "Provisional (Claude, 10-dic-2026, valores de BSL) — Christopher los corrige en la pantalla. Al poner el nombre de un área a mano se llenan altura, muro, sistema y grupo. lados: 4 = todo el perímetro; 3 = se quita el lado más largo (entrada de la regadera).",
+  "zonas": [
+    {
+      "zona": "Regadera",
+      "palabras": [
+        "REGADERA",
+        "DUCHA",
+        "SHOWER"
+      ],
+      "sistema": "SIS-015",
+      "altura": 1.8,
+      "lados": 3,
+      "grupo": "base"
+    },
+    {
+      "zona": "Terraza",
+      "palabras": [
+        "TERRAZA",
+        "BALCON",
+        "ROOFTOP",
+        "ROOF GARDEN"
+      ],
+      "sistema": "SIS-015",
+      "altura": 0.1,
+      "lados": 4,
+      "grupo": "base"
+    },
+    {
+      "zona": "Pasillo",
+      "palabras": [
+        "PASILLO",
+        "VESTIBULO",
+        "LOBBY"
+      ],
+      "sistema": "SIS-015",
+      "altura": 0.1,
+      "lados": 4,
+      "grupo": "base"
+    },
+    {
+      "zona": "Azotea",
+      "palabras": [
+        "AZOTEA"
+      ],
+      "sistema": "SIS-014",
+      "altura": 0.3,
+      "lados": 4,
+      "grupo": "base"
+    },
+    {
+      "zona": "Estacionamiento",
+      "palabras": [
+        "ESTACIONAMIENTO",
+        "CAJON",
+        "RAMPA"
+      ],
+      "sistema": "SIS-008",
+      "altura": 0.1,
+      "lados": 4,
+      "grupo": "base"
+    },
+    {
+      "zona": "Cuarto de máquinas",
+      "palabras": [
+        "CUARTO DE MAQUINAS",
+        "CTO DE MAQUINAS",
+        "CTO. MAQUINAS"
+      ],
+      "sistema": "SIS-015",
+      "altura": 0.4,
+      "lados": 4,
+      "grupo": "base"
+    },
+    {
+      "zona": "Sink de aseo",
+      "palabras": [
+        "SINK",
+        "TARJA DE ASEO",
+        "CUARTO DE ASEO"
+      ],
+      "sistema": "SIS-015",
+      "altura": 0.4,
+      "lados": 4,
+      "grupo": "base"
+    },
+    {
+      "zona": "Alberca",
+      "palabras": [
+        "ALBERCA"
+      ],
+      "sistema": "SIS-015",
+      "altura": 1.4,
+      "lados": 4,
+      "grupo": "por_confirmar"
+    },
+    {
+      "zona": "Jacuzzi",
+      "palabras": [
+        "JACUZZI"
+      ],
+      "sistema": "SIS-015",
+      "altura": 0.9,
+      "lados": 4,
+      "grupo": "por_confirmar"
+    },
+    {
+      "zona": "Cisterna",
+      "palabras": [
+        "CISTERNA",
+        "TANQUE"
+      ],
+      "sistema": "SIS-015",
+      "altura": 3.0,
+      "lados": 4,
+      "grupo": "base"
+    },
+    {
+      "zona": "Fosa o cárcamo",
+      "palabras": [
+        "CARCAMO",
+        "FOSA"
+      ],
+      "sistema": "SIS-015",
+      "altura": 1.5,
+      "lados": 4,
+      "grupo": "base"
+    },
+    {
+      "zona": "Subestación",
+      "palabras": [
+        "SUBESTACION"
+      ],
+      "sistema": "SIS-015",
+      "altura": 0.1,
+      "lados": 4,
+      "grupo": "base"
+    }
+  ]
 }

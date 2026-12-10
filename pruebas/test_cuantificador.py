@@ -264,6 +264,51 @@ class FaseDos(unittest.TestCase):
         self.assertEqual(O.copiar_a_plantas("Prueba fase2", [a["id"]])["nuevas"], [])
 
 
+class Zonas(unittest.TestCase):
+    """Alturas por zona: el nombre llena altura, muro, sistema y grupo; lo editado a mano se respeta."""
+
+    @classmethod
+    def setUpClass(cls):
+        ruta = TMP / "zonas.dxf"
+        dxf_fase2(ruta)
+        O.crear("Prueba zonas", prefijo="Z")
+        cls.meta = O.agregar_plano("Prueba zonas", "zonas.dxf", ruta.read_bytes())
+
+    def nueva(self, pts):
+        return O.nueva_area("Prueba zonas", self.meta["id"], pts, "PLANTA BAJA", "SIS-014")
+
+    def test_regadera_tres_lados(self):
+        a = self.nueva([[0, 20], [1.5, 20], [1.5, 20.9], [0, 20.9]])  # 1.5 × 0.9
+        r = O.actualizar_area("Prueba zonas", a["id"], {"nombre": "Regadera depto A"})
+        self.assertEqual(r["zona"], "Regadera")
+        self.assertEqual(r["sistema"], "SIS-015")
+        self.assertAlmostEqual(r["perimetro_muro"], 4.8 - 1.5, places=4)
+        self.assertAlmostEqual(r["cantidad"], 1.35 + 3.3 * 1.80, places=4)
+
+    def test_mano_manda(self):
+        a = self.nueva([[10, 20], [14, 20], [14, 23], [10, 23]])
+        O.actualizar_area("Prueba zonas", a["id"], {"altura": 0.25})
+        r = O.actualizar_area("Prueba zonas", a["id"], {"nombre": "Terraza"})
+        self.assertAlmostEqual(r["altura"], 0.25)
+        self.assertNotIn("zona", r)
+
+    def test_tabla_editada(self):
+        a = self.nueva([[20, 20], [24, 20], [24, 23], [20, 23]])
+        O.actualizar_area("Prueba zonas", a["id"], {"nombre": "Azotea", "estado": "pendiente"})
+        zonas = O.zonas_de(O.cargar("Prueba zonas"))
+        for z in zonas:
+            if z["zona"] == "Azotea":
+                z["altura"] = 0.45
+        r = O.guardar_zonas("Prueba zonas", zonas)
+        d = next(x for x in r["areas"] if x["id"] == a["id"])
+        self.assertAlmostEqual(d["altura"], 0.45)
+        self.assertGreaterEqual(r["actualizadas"], 1)
+        with self.assertRaises(ValueError):
+            O.guardar_zonas("Prueba zonas", [{"zona": "X", "palabras": ["X"], "altura": 9}])
+        with self.assertRaises(ValueError):
+            O.guardar_zonas("Prueba zonas", [{"zona": "X", "palabras": ["X"], "sistema": "SIS-999", "altura": 1}])
+
+
 class Validacion(unittest.TestCase):
     def fila(self, **k):
         base = {c: "" for c in exportar.COLUMNAS}

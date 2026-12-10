@@ -84,7 +84,9 @@ class Manejador(BaseHTTPRequestHandler):
             if partes[1:] == ["obras"]:
                 return self._json({"obras": O.listar(), "version": __version__, "raiz": str(O.RAIZ)})
             if len(partes) == 3 and partes[1] == "obras":
-                return self._json(O.cargar(partes[2]))
+                o = O.cargar(partes[2])
+                o["reglas"]["zonas"] = O.zonas_de(o)
+                return self._json(o)
             if len(partes) == 5 and partes[1] == "obras" and partes[3] == "seg":
                 return self._enviar(200, O.segmentos(partes[2], partes[4]), "application/octet-stream")
             return self._error(404, "No existe.")
@@ -114,6 +116,9 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._json(O.nueva_area(partes[2], d["plano"], d["pts"], d.get("planta", ""), d.get("sistema", "")))
             if len(partes) == 5 and partes[:2] == ["api", "obras"] and partes[3] == "areas":
                 return self._json(O.actualizar_area(partes[2], partes[4], json.loads(self._cuerpo())))
+            if len(partes) == 4 and partes[:2] == ["api", "obras"] and partes[3] == "zonas":
+                d = json.loads(self._cuerpo())
+                return self._json(O.guardar_zonas(partes[2], d.get("zonas"), bool(d.get("predeterminar"))))
             if len(partes) == 4 and partes[:2] == ["api", "obras"] and partes[3] == "copiar":
                 d = json.loads(self._cuerpo())
                 return self._json(O.copiar_a_plantas(partes[2], [str(i) for i in d.get("ids", [])][:2000]))

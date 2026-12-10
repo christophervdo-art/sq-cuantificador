@@ -82,6 +82,12 @@ def crear(nombre: str, proyecto: str = "", prefijo: str = "") -> dict:
     for sub in ("planos", "cache", "exportaciones"):
         (c / sub).mkdir(parents=True, exist_ok=True)
     reglas = json.loads(REGLAS_BASE.read_text("utf-8"))
+    propias = RAIZ / "zonas-predeterminadas.json"
+    if propias.is_file():
+        try:
+            reglas["zonas"] = json.loads(propias.read_text("utf-8"))
+        except ValueError:
+            pass
     o = {"nombre": slug(nombre), "proyecto": proyecto or nombre, "prefijo": (prefijo or re.sub(r"[^A-Z0-9]", "", slug(nombre).upper())[:4] or "SQ"),
          "folio": "", "elaboro": reglas.get("elaboro", ""), "reglas": reglas, "planos": [], "areas": [], "siguiente": 1,
          "creada": time.strftime("%Y-%m-%d %H:%M")}
@@ -99,6 +105,42 @@ def guardar(o: dict) -> None:
         tmp = c / "obra.json.tmp"
         tmp.write_text(json.dumps(o, ensure_ascii=False, indent=1), "utf-8")
         os.replace(tmp, c / "obra.json")
+
+
+def zonas_de(o: dict) -> list[dict]:
+    """La tabla de la obra; las obras de antes de v0.4 usan la de reglas.json."""
+    z = o["reglas"].get("zonas")
+    if z is None:
+        z = json.loads(REGLAS_BASE.read_text("utf-8")).get("zonas", [])
+    return z
+
+
+def _lado_mayor(pts: list) -> float:
+    return max(((pts[i][0] - pts[i - 1][0]) ** 2 + (pts[i][1] - pts[i - 1][1]) ** 2) ** 0.5 for i in range(len(pts)))
+
+
+def aplicar_zona(o: dict, d: dict) -> bool:
+    """Si el nombre dice regadera, terraza, azotea…, llena altura, muro, sistema y grupo con la tabla de zonas.
+    No toca verticales ni áreas donde la persona ya cambió altura, muro, sistema o grupo a mano («fijo»)."""
+    from . import detectar
+
+    if d.get("lineal") or d.get("fijo"):
+        return False
+    z = detectar.zona_de(d.get("nombre", ""), zonas_de(o))
+    if z is None:
+        if d.pop("zona", None):
+            return True
+        return False
+    d["zona"] = z["zona"]
+    d["altura"] = float(z.get("altura", d["altura"]))
+    if z.get("sistema") in o["reglas"].get("sistemas", {}):
+        d["sistema"] = z["sistema"]
+    if z.get("grupo") in A.GRUPOS:
+        d["grupo"] = z["grupo"]
+    per = d.get("perimetro") or 0
+    d["perimetro_muro"] = round(per - _lado_mayor(d["pts"]), 4) if int(z.get("lados", 4)) == 3 and len(d["pts"]) >= 3 else per
+    d["cantidad"] = _area_obj(d).cantidad
+    return True
 
 
 def _area_obj(d: dict) -> A.Area:
@@ -240,6 +282,10 @@ def actualizar_area(nombre_obra: str, ident: str, cambios: dict) -> dict:
                 if k == "pts":
                     v = _validar_pts(v, 2 if d.get("lineal") else 3)
                 d[k] = v
+            if any(k in cambios for k in ("altura", "perimetro_muro", "sistema", "grupo")):
+                d["fijo"] = True
+            elif "nombre" in cambios and cambios["nombre"] != antes.get("nombre"):
+                aplicar_zona(o, d)
             a = _area_obj(d)
             if "pts" in cambios:
                 viejo_per = d.get("perimetro") or 0
@@ -277,6 +323,7 @@ def nueva_area(nombre_obra: str, pid: str, pts: list, planta: str, sistema: str)
                                                                         and d["estado"] != "no_va" and _area_obj(d).area < a.area
                                                                         and all(A._dentro(x, y, a.pts) for x, y in d["pts"])])
     o["areas"].append(a.a_dict())
+    aplicar_zona(o, o["areas"][-1])
     _rehacer_descuentos(o)
     guardar(o)
     return {**o["areas"][-1], "_otras": _cifras(o)}
@@ -337,6 +384,43 @@ def copiar_a_plantas(nombre_obra: str, ids: list[str]) -> dict:
         _rehacer_descuentos(o)
         guardar(o)
     return {"nuevas": [x for x in o["areas"] if x["id"] in nuevas], "_otras": _cifras(o)}
+
+
+def guardar_zonas(nombre_obra: str, zonas: list, predeterminar: bool = False) -> dict:
+    """Christopher corrige la tabla. Se vuelve a aplicar a las áreas pendientes que tomaron su valor de la tabla."""
+    o = cargar(nombre_obra)
+    if not isinstance(zonas, list) or len(zonas) > 60:
+        raise ValueError("La tabla de zonas no es válida.")
+    limpias = []
+    for i, z in enumerate(zonas, start=1):
+        nombre = str(z.get("zona", "")).strip()[:40]
+        palabras = [str(p).strip().upper()[:40] for p in z.get("palabras", []) if str(p).strip()][:12]
+        if not nombre or not palabras:
+            raise ValueError(f"Renglón {i}: falta el nombre de la zona o sus palabras.")
+        alt = _numero(z.get("altura", 0), "Altura")
+        if not 0 <= alt <= ALTURA_MAX:
+            raise ValueError(f"Renglón {i} ({nombre}): la altura va de 0 a {ALTURA_MAX:g} m.")
+        lados = int(_numero(z.get("lados", 4), "Lados"))
+        if lados not in (3, 4):
+            raise ValueError(f"Renglón {i} ({nombre}): los lados con muro son 3 o 4.")
+        sis = str(z.get("sistema", ""))
+        if sis and sis not in o["reglas"].get("sistemas", {}):
+            raise ValueError(f"Renglón {i} ({nombre}): el sistema {sis} no existe.")
+        grupo = z.get("grupo", "base")
+        if grupo not in A.GRUPOS:
+            raise ValueError(f"Renglón {i} ({nombre}): grupo no válido.")
+        limpias.append({"zona": nombre, "palabras": palabras, "sistema": sis, "altura": alt, "lados": lados, "grupo": grupo})
+    o["reglas"]["zonas"] = limpias
+    n = 0
+    for d in o["areas"]:
+        if d["estado"] == "pendiente" and d.get("manual") and aplicar_zona(o, d):
+            n += 1
+    _rehacer_descuentos(o)
+    guardar(o)
+    if predeterminar:  # para obras nuevas: se guarda junto a las obras (fuera de la carpeta del programa)
+        f = RAIZ / "zonas-predeterminadas.json"
+        f.write_text(json.dumps(limpias, ensure_ascii=False, indent=1), "utf-8")
+    return {"zonas": limpias, "actualizadas": n, "areas": o["areas"], "_otras": _cifras(o)}
 
 
 def borrar_area(nombre_obra: str, ident: str) -> dict:
