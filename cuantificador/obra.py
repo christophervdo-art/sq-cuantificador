@@ -465,11 +465,9 @@ def _traslado(viejo: dict, nuevo: dict) -> tuple[float, float]:
     return (0.0, 0.0) if abs(tx) < 0.01 and abs(ty) < 0.01 else (tx, ty)
 
 
-def _lineas_cliente(nombre_obra: str, pid: str):
-    """Solo las líneas del cliente: sin nuestras capas SQ-*, para que un medido y un original se comparen igual."""
+def _seg_cliente(nombre_obra: str, pid: str):
+    """Segmentos del cliente (N×4): sin nuestras capas SQ-*, para que un medido y un original se vean y comparen igual."""
     import numpy as np
-
-    from . import detectar
 
     cache = carpeta(nombre_obra) / "cache"
     seg = np.frombuffer((cache / f"{pid}.bin").read_bytes(), dtype=np.float32).reshape(-1, 4)
@@ -480,7 +478,15 @@ def _lineas_cliente(nombre_obra: str, pid: str):
         sq = np.array([n.upper().startswith(("SQ-", "SQ_")) for n in nombres] or [False], dtype=bool)
         if len(capa) == len(seg):
             seg = seg[~sq[np.minimum(capa, len(sq) - 1)]]
-    return detectar.Lineas(seg=np.ascontiguousarray(seg).tobytes())
+    return seg
+
+
+def _lineas_cliente(nombre_obra: str, pid: str):
+    import numpy as np
+
+    from . import detectar
+
+    return detectar.Lineas(seg=np.ascontiguousarray(_seg_cliente(nombre_obra, pid)).tobytes())
 
 
 def comparar_version(nombre_obra: str, pid_viejo: str, pid_nuevo: str) -> dict:
@@ -578,6 +584,12 @@ def exportar_todo(nombre_obra: str) -> dict:
                 d = salida / f"{marca} {Path(p['archivo']).stem}_SQ-MEDIDO.dxf"
                 exportar.dxf_marcado(str(c / "planos" / p["archivo"]), str(d), lista, p["archivo"])
                 archivos.append(d.name)
+                from . import lamina
+
+                v = salida / f"{marca} {Path(p['archivo']).stem} vistas-marcadas.pdf"
+                aprobadas = [a for a in exportar.exportables(lista) if a.plano == p["archivo"]]
+                lamina.generar(str(v), o, p, aprobadas, _seg_cliente(nombre_obra, p["id"]).astype("float64"))
+                archivos.append(v.name)
     pendientes = sum(1 for a in lista if a.estado == "pendiente")
     sin_nombre = sum(1 for a in exportar.exportables(lista) if not a.nombre.strip())
     totales: dict[str, float] = {}

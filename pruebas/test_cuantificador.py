@@ -241,6 +241,11 @@ class FaseDos(unittest.TestCase):
         marcados = list((O.carpeta("Prueba fase2") / "exportaciones").glob("*.dxf"))
         doc = ezdxf.readfile(marcados[0])
         self.assertEqual(len(doc.modelspace().query('LWPOLYLINE[layer=="SQ-VERTICAL-060"]')), 1)
+        pdfs = list((O.carpeta("Prueba fase2") / "exportaciones").glob("*vistas-marcadas.pdf"))
+        self.assertEqual(len(pdfs), 1)
+        cuerpo = pdfs[0].read_bytes()
+        self.assertTrue(cuerpo.startswith(b"%PDF-1.4") and cuerpo.rstrip().endswith(b"%%EOF"))
+        self.assertGreaterEqual(cuerpo.count(b"/Type /Page "), 2)  # una planta + resumen
         O.actualizar_area("Prueba fase2", pretil["id"], {"estado": "pendiente"})
         # el original no se tocó
         self.assertEqual(self.ruta.read_bytes(), (TMP / "fase2.dxf").read_bytes())
