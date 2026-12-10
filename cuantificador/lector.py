@@ -132,25 +132,7 @@ def leer(ruta: str, nombre: str | None = None, max_segmentos: int = 8_000_000) -
         except Exception:  # una entidad rara no debe tumbar la lectura
             continue
 
-    seg = array("f")
-    seg_capa = array("H")
-    indice: dict[str, int] = {}
-    x0 = y0 = math.inf
-    x1 = y1 = -math.inf
-    entidades = (e for e in msp if e.dxftype() not in NO_DIBUJAR)
-    for p in disassemble.to_primitives(disassemble.recursive_decompose(entidades)):
-        if p.entity is not None and p.entity.dxftype() in NO_DIBUJAR:
-            continue
-        v = list(p.vertices())
-        nc = p.entity.dxf.layer if p.entity is not None else "0"
-        ic = indice.setdefault(nc, len(indice)) if len(indice) < 65000 else 0
-        for a, b in zip(v, v[1:]):
-            seg.extend((a.x, a.y, b.x, b.y))
-            seg_capa.append(ic)
-            x0 = min(x0, a.x, b.x); x1 = max(x1, a.x, b.x)
-            y0 = min(y0, a.y, b.y); y1 = max(y1, a.y, b.y)
-        if len(seg) >= max_segmentos * 4:
-            break
+    seg, seg_capa, indice, (x0, y0, x1, y1) = _segmentos(doc, msp, max_segmentos)
     return Plano(
         nombre=nombre or ruta.replace("\\", "/").split("/")[-1],
         version=doc.dxfversion,
@@ -166,6 +148,90 @@ def leer(ruta: str, nombre: str | None = None, max_segmentos: int = 8_000_000) -
         verticales=verticales,
         caja=(x0, y0, x1, y1) if x0 != math.inf else (0, 0, 1, 1),
     )
+
+
+def _prims(entidades) -> tuple[list, list]:
+    """Segmentos de entidades que no son bloques (líneas, arcos, polilíneas…) y la capa de cada uno."""
+    xy: list = []
+    capas: list = []
+    for p in disassemble.to_primitives(entidades):
+        if p.entity is not None and p.entity.dxftype() in NO_DIBUJAR:
+            continue
+        v = list(p.vertices())
+        nc = p.entity.dxf.layer if p.entity is not None else "0"
+        for a, b in zip(v, v[1:]):
+            xy.append((a.x, a.y, b.x, b.y))
+            capas.append(nc)
+    return xy, capas
+
+
+def _transformar(xy, m) -> "np.ndarray":
+    import numpy as np
+
+    if not len(xy):
+        return np.zeros((0, 4))
+    M = np.array(list(m.rows()), dtype=np.float64)  # Matrix44 de ezdxf: vectores renglón, traslación abajo
+    a = np.c_[xy[:, 0], xy[:, 1], np.zeros(len(xy)), np.ones(len(xy))] @ M
+    b = np.c_[xy[:, 2], xy[:, 3], np.zeros(len(xy)), np.ones(len(xy))] @ M
+    return np.c_[a[:, 0], a[:, 1], b[:, 0], b[:, 1]]
+
+
+def _segmentos(doc, msp, max_segmentos: int):
+    """Todas las líneas del plano. Cada bloque se descompone UNA vez y se copia con la matriz de cada inserción
+    (en BSL hay 75 mil inserciones de unos cientos de bloques): mismo resultado que explotar cada inserción, más rápido."""
+    import numpy as np
+
+    cache: dict[str, tuple] = {}
+
+    def bloque(nombre: str, pila: tuple = ()):  # (xy N×4 en coordenadas del bloque, capas con "0" = hereda)
+        if nombre in cache:
+            return cache[nombre]
+        if nombre in pila or len(pila) > 30:
+            return np.zeros((0, 4)), []
+        blk = doc.blocks.get(nombre)
+        if blk is None:
+            cache[nombre] = (np.zeros((0, 4)), [])
+            return cache[nombre]
+        partes, capas = contenido(blk, pila + (nombre,))
+        cache[nombre] = (partes, capas)
+        return cache[nombre]
+
+    def contenido(entidades, pila):
+        simples = [e for e in entidades if e.dxftype() not in NO_DIBUJAR and e.dxftype() != "INSERT"]
+        xy, capas = _prims(disassemble.recursive_decompose(simples))  # MLINE, cotas y directrices se descomponen
+        trozos = [np.array(xy, dtype=np.float64).reshape(-1, 4)]
+        for e in entidades:
+            if e.dxftype() != "INSERT":
+                continue
+            try:
+                hijos = list(e.multi_insert()) if e.mcount > 1 else [e]
+                for h in hijos:
+                    bxy, bcapas = bloque(h.dxf.name, pila)
+                    if not len(bxy):
+                        continue
+                    trozos.append(_transformar(bxy, h.matrix44()))
+                    capa = h.dxf.layer
+                    capas.extend(capa if c == "0" else c for c in bcapas)
+            except Exception:  # una inserción rara no debe tumbar la lectura
+                continue
+        return np.concatenate(trozos) if len(trozos) > 1 else trozos[0], capas
+
+    xy, capas = contenido(list(msp), ())
+    xy = xy[:max_segmentos]
+    capas = capas[:max_segmentos]
+    indice: dict[str, int] = {}
+    ids = [indice.setdefault(c, len(indice)) if len(indice) < 65000 else 0 for c in capas]
+    seg = array("f")
+    if len(xy):
+        seg = array("f")
+        seg.frombytes(xy.astype(np.float32).tobytes())
+    seg_capa = array("H", ids)
+    if len(xy):
+        caja = (float(min(xy[:, 0].min(), xy[:, 2].min())), float(min(xy[:, 1].min(), xy[:, 3].min())),
+                float(max(xy[:, 0].max(), xy[:, 2].max())), float(max(xy[:, 1].max(), xy[:, 3].max())))
+    else:
+        caja = (math.inf, math.inf, -math.inf, -math.inf)
+    return seg, seg_capa, indice, caja
 
 
 PALABRAS_PLANTA = re.compile(r"\b(PLANTA|NIVEL|S[OÓ]TANO|MEZZANINE|AZOTEA|CONJUNTO|ROOF|PB)\b", re.I)

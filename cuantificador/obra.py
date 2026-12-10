@@ -562,7 +562,19 @@ def borrar_area(nombre_obra: str, ident: str) -> dict:
     return {"ok": True, "_otras": _cifras(o)}
 
 
-def exportar_todo(nombre_obra: str) -> dict:
+def _dxf_en_fondo(dxfs: list, lista: list) -> None:
+    for original, destino, archivo in dxfs:
+        tmp = destino.with_name(destino.name + ".escribiendo")
+        try:
+            exportar.dxf_marcado(original, str(tmp), lista, archivo)
+            os.replace(tmp, destino)
+        except Exception:  # noqa: BLE001
+            import logging
+            logging.getLogger("cuantificador").exception("No se pudo escribir %s", destino.name)
+            tmp.unlink(missing_ok=True)
+
+
+def exportar_todo(nombre_obra: str, en_fondo: bool = False) -> dict:
     o = cargar(nombre_obra)
     c = carpeta(nombre_obra)
     lista = areas_de(o)
@@ -579,10 +591,11 @@ def exportar_todo(nombre_obra: str) -> dict:
         x = salida / f"{marca} {o['nombre']} cuantificacion.xlsx"
         exportar.excel(str(x), lista, o)
         archivos.append(x.name)
+        dxfs = []
         for p in o["planos"]:
             if any(a.plano == p["archivo"] for a in exportar.exportables(lista)):
                 d = salida / f"{marca} {Path(p['archivo']).stem}_SQ-MEDIDO.dxf"
-                exportar.dxf_marcado(str(c / "planos" / p["archivo"]), str(d), lista, p["archivo"])
+                dxfs.append((str(c / "planos" / p["archivo"]), d, p["archivo"]))
                 archivos.append(d.name)
                 from . import lamina
 
@@ -590,6 +603,11 @@ def exportar_todo(nombre_obra: str) -> dict:
                 aprobadas = [a for a in exportar.exportables(lista) if a.plano == p["archivo"]]
                 lamina.generar(str(v), o, p, aprobadas, _seg_cliente(nombre_obra, p["id"]).astype("float64"))
                 archivos.append(v.name)
+        if dxfs:  # el DXF marcado tarda (se lee y reescribe el plano completo): se escribe aparte
+            hilo = threading.Thread(target=_dxf_en_fondo, args=(dxfs, lista), daemon=True)
+            hilo.start()
+            if not en_fondo:
+                hilo.join()
     pendientes = sum(1 for a in lista if a.estado == "pendiente")
     sin_nombre = sum(1 for a in exportar.exportables(lista) if not a.nombre.strip())
     totales: dict[str, float] = {}
@@ -598,7 +616,7 @@ def exportar_todo(nombre_obra: str) -> dict:
         k = f"{a.sistema or 'sin sistema'} · {exportar.GRUPO_TEXTO[g]}"
         totales[k] = round(totales.get(k, 0) + a.cantidad, 2)
     return {"errores": errores, "archivos": archivos, "filas": len(filas), "totales": totales, "carpeta": str(salida),
-            "pendientes": pendientes, "sin_nombre": sin_nombre}
+            "pendientes": pendientes, "sin_nombre": sin_nombre, "dxf_en_fondo": bool(en_fondo and not errores)}
 
 
 def borrar_plano_copia(nombre_obra: str) -> None:  # utilidad de pruebas

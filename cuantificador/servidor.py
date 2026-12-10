@@ -136,7 +136,7 @@ class Manejador(BaseHTTPRequestHandler):
                 O.guardar(o)
                 return self._json({"ok": True})
             if len(partes) == 4 and partes[:2] == ["api", "obras"] and partes[3] == "exportar":
-                return self._json(O.exportar_todo(partes[2]))
+                return self._json(O.exportar_todo(partes[2], en_fondo=True))
             if len(partes) == 4 and partes[:2] == ["api", "obras"] and partes[3] == "abrir-carpeta":
                 c = O.carpeta(partes[2]) / "exportaciones"
                 if sys.platform == "win32":
