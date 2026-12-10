@@ -116,6 +116,9 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._json(O.nueva_area(partes[2], d["plano"], d["pts"], d.get("planta", ""), d.get("sistema", "")))
             if len(partes) == 5 and partes[:2] == ["api", "obras"] and partes[3] == "areas":
                 return self._json(O.actualizar_area(partes[2], partes[4], json.loads(self._cuerpo())))
+            if len(partes) == 4 and partes[:2] == ["api", "obras"] and partes[3] == "version":
+                d = json.loads(self._cuerpo())
+                return self._json(O.comparar_version(partes[2], str(d.get("viejo", "")), str(d.get("nuevo", ""))))
             if len(partes) == 4 and partes[:2] == ["api", "obras"] and partes[3] == "zonas":
                 d = json.loads(self._cuerpo())
                 return self._json(O.guardar_zonas(partes[2], d.get("zonas"), bool(d.get("predeterminar"))))

@@ -309,6 +309,53 @@ class Zonas(unittest.TestCase):
             O.guardar_zonas("Prueba zonas", [{"zona": "X", "palabras": ["X"], "sistema": "SIS-999", "altura": 1}])
 
 
+def dxf_fase2_v2(ruta: Path, dx: float = 100.0) -> None:
+    """Versión 2 del plano de fase 2, movida dx: el cuarto de NIVEL 2 crece de 4 a 5 m de ancho."""
+    d = ezdxf.new("R2018")
+    d.header["$INSUNITS"] = 6
+    m = d.modelspace()
+    for capa in ("A-MUROS", "A-TEXTO", "SQ-PRETIL-060", "SQ-CHAFLAN-015"):
+        d.layers.add(capa)
+    for x0, titulo, ancho in ((0, "PLANTA BAJA", 4), (30, "NIVEL 2", 5)):
+        m.add_text(titulo, height=0.65, dxfattribs={"layer": "A-TEXTO", "insert": (x0 + 5 + dx, -3)})
+        esq = [(x0 + 2 + dx, 2), (x0 + 2 + ancho + dx, 2), (x0 + 2 + ancho + dx, 5), (x0 + 2 + dx, 5)]
+        for i in range(4):
+            m.add_line(esq[i], esq[(i + 1) % 4], dxfattribs={"layer": "A-MUROS"})
+    m.add_lwpolyline([(0 + dx, 10), (10 + dx, 10)], dxfattribs={"layer": "SQ-PRETIL-060"})
+    m.add_lwpolyline([(12 + dx, 10), (16 + dx, 10), (16 + dx, 14), (12 + dx, 14)], close=True, dxfattribs={"layer": "SQ-CHAFLAN-015"})
+    m.add_lwpolyline([(20 + dx, 10), (25 + dx, 10)], dxfattribs={"layer": "SQ-PRETIL-060"})  # pretil nuevo
+    d.saveas(ruta)
+
+
+class Versiones(unittest.TestCase):
+    """Comparar versiones: lo igual conserva su revisión e ID; lo que cambió vuelve a pendiente; lo nuevo se marca."""
+
+    def test_comparar(self):
+        v1, v2 = TMP / "ver-v1.dxf", TMP / "ver-v2.dxf"
+        dxf_fase2(v1)
+        dxf_fase2_v2(v2)
+        O.crear("Prueba versiones", prefijo="W")
+        p1 = O.agregar_plano("Prueba versiones", "ver-v1.dxf", v1.read_bytes())
+        a = O.nueva_area("Prueba versiones", p1["id"], [[2, 2], [6, 2], [6, 5], [2, 5]], "PLANTA BAJA", "SIS-015")
+        b = O.nueva_area("Prueba versiones", p1["id"], [[32, 2], [36, 2], [36, 5], [32, 5]], "NIVEL 2", "SIS-015")
+        pretil = next(d for d in O.cargar("Prueba versiones")["areas"] if d.get("lineal") and d["altura"] == 0.6)
+        O.actualizar_area("Prueba versiones", pretil["id"], {"estado": "va", "nombre": "Pretil norte"})
+        p2 = O.agregar_plano("Prueba versiones", "ver-v2.dxf", v2.read_bytes())
+        r = O.comparar_version("Prueba versiones", p1["id"], p2["id"])
+        self.assertEqual(r["traslado"], [100.0, 0.0])
+        por_id = {d["id"]: d for d in r["areas"]}
+        self.assertEqual(por_id[a["id"]]["version"], "igual")
+        self.assertEqual(por_id[a["id"]]["estado"], "va")
+        self.assertEqual(por_id[a["id"]]["pts"][0], [102, 2])
+        self.assertEqual(por_id[b["id"]]["version"], "cambio")
+        self.assertEqual(por_id[b["id"]]["estado"], "pendiente")
+        self.assertEqual(por_id[pretil["id"]]["estado"], "va")       # el pretil conserva su revisión
+        self.assertEqual(por_id[pretil["id"]]["nombre"], "Pretil norte")
+        self.assertTrue(all(d["plano"] == "ver-v2.dxf" for d in r["areas"]))
+        self.assertEqual(r["cuenta"]["nueva"], 1)                    # solo el pretil nuevo
+        self.assertEqual(len([d for d in r["areas"] if d.get("lineal")]), 3)  # sin duplicados
+
+
 class Validacion(unittest.TestCase):
     def fila(self, **k):
         base = {c: "" for c in exportar.COLUMNAS}

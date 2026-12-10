@@ -117,7 +117,7 @@ kbd{font:12px ui-monospace,monospace;border:1px solid var(--rule);border-radius:
   <div class="sec" id="secFiltros" hidden>
     <div class="fila" style="margin-bottom:6px"><input id="buscar" placeholder="Buscar ID, planta o nombre" style="flex:1"></div>
     <div class="filtros" id="filtros"></div>
-    <div class="fila2"><select id="fPlanta" aria-label="Planta"></select><button id="fDifiere" aria-pressed="false" title="La cantidad no cuadra con la etiqueta de m² del plano">Difieren</button><button id="fSinNombre" aria-pressed="false" title="Áreas sin nombre: la app recibiría solo el ID">Sin nombre</button></div>
+    <div class="fila2"><select id="fPlanta" aria-label="Planta"></select><button id="fDifiere" aria-pressed="false" title="La cantidad no cuadra con la etiqueta de m² del plano">Difieren</button><button id="fSinNombre" aria-pressed="false" title="Áreas sin nombre: la app recibiría solo el ID">Sin nombre</button><button id="fCambios" aria-pressed="false" title="Áreas que cambiaron o son nuevas en la última versión del plano y siguen pendientes" hidden>Cambios</button></div>
   </div>
   <div id="lista"></div>
   <div class="sec tot" id="totales"></div>
@@ -145,7 +145,8 @@ const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const EST = { pendiente: ['Pendiente', 'var(--pend)'], va: ['Va', 'var(--va)'], no_va: ['No va', 'var(--no)'], por_confirmar: ['Por confirmar', 'var(--conf)'] };
 const COLORES_PLANO = ['#5b6670', '#2f7de1', '#c46a00', '#2e9e5b'];
 let obra = null, segs = {}, visibles = {}, sel = null, filtro = 'todas', view = null, trazo = null, arrastre = null;
-let fPlanta = '', fDifiere = false, fSinNombre = false;
+let fPlanta = '', fDifiere = false, fSinNombre = false, fCambios = false;
+const esCambio = (a) => ['cambio', 'no_esta', 'nueva'].includes(a.version) && a.estado === 'pendiente';
 const deshacer = []; // pila de cambios: [{ id, prev } | { id, borrar: true }]
 const difiere = (a) => a.cantidad_plano != null && Math.abs(a.cantidad / Math.max(a.piezas, 1) - a.cantidad_plano) > 0.01;
 const sinNombre = (a) => !String(a.nombre || '').trim();
@@ -228,7 +229,7 @@ async function abrirObra(nombre) {
   localStorage.setItem('obra', nombre);
   obra = await api('obras/' + encodeURIComponent(nombre));
   segs = {}; sel = null; view = null; deshacer.length = 0; fPlanta = '';
-  for (const p of obra.planos) { visibles[p.id] = visibles[p.id] ?? true; segs[p.id] = new Float32Array(await api(`obras/${encodeURIComponent(nombre)}/seg/${p.id}`)); }
+  for (const p of obra.planos) { visibles[p.id] = visibles[p.id] ?? !p.reemplazado_por; segs[p.id] = new Float32Array(await api(`obras/${encodeURIComponent(nombre)}/seg/${p.id}`)); }
   for (const id of ['secObra', 'secFiltros', 'barra', 'avance']) $(id).hidden = false;
   $('secObra').open = !obra.planos.length;
   $('proyecto').value = obra.proyecto || ''; $('folio').value = obra.folio || '';
@@ -240,6 +241,7 @@ for (const id of ['proyecto', 'folio']) $(id).onchange = async () => { if (!obra
 // ---------- Planos ----------
 $('btnAgregar').onclick = () => $('archivos').click();
 $('archivos').onchange = async (e) => {
+  const nuevos = [];
   for (const f of e.target.files) {
     if (!/\.dxf$/i.test(f.name)) { aviso(`${f.name} no es DXF. Guárdalo como DXF en AutoCAD.`); continue; }
     $('carga').textContent = `Leyendo ${f.name} (${fmt(f.size / 1048576, 1)} MB)…`;
@@ -248,16 +250,48 @@ $('archivos').onchange = async (e) => {
     const t = performance.now();
     try {
       const m = await api(`obras/${encodeURIComponent(obra.nombre)}/planos?nombre=${encodeURIComponent(f.name)}`, { method: 'POST', body: await f.arrayBuffer() });
+      nuevos.push(m.id);
       aviso(`${f.name}: ${fmt(m.entidades, 0)} entidades, ${m.areas_propuestas} áreas propuestas en ${fmt((performance.now() - t) / 1000, 1)} s.`, 6000);
     } catch (err) { aviso(`${f.name}: ${err.message}`, 8000); }
   }
   $('carga').textContent = ''; e.target.value = ''; $('cv').style.visibility = '';
   $('vacioTxt').innerHTML = 'Agrega los planos DXF de la obra.<br>Puedes abrir el original y el medido para verlos encimados.';
   await abrirObra(obra.nombre);
+  if (nuevos.length === 1) preguntarVersion(nuevos[0], false);
 };
+function preguntarVersion(pid, aMano) {
+  const nuevo = obra.planos.find((p) => p.id === pid);
+  const otros = obra.planos.filter((p) => p.id !== pid && !p.reemplazado_por && obra.areas.some((a) => a.plano === p.archivo));
+  if (!nuevo || !otros.length) { if (aMano) aviso('No hay otro plano con áreas para comparar.'); return; }
+  modal(`<h3 style="margin-top:0">¿${esc(nuevo.archivo)} es una versión nueva?</h3>
+    <p class="calc" style="margin-top:0">Si el cliente mandó una revisión del plano, paso las áreas a la versión nueva: las que no cambiaron conservan su revisión y su ID; las que cambiaron vuelven a pendiente.</p>
+    <label>Versión anterior<select id="vViejo">${otros.map((p) => `<option value="${p.id}">${esc(p.archivo)} · ${obra.areas.filter((a) => a.plano === p.archivo).length} áreas</option>`).join('')}</select></label>
+    <p id="vErr" class="err"></p>
+    <div class="fila"><button class="pri" id="vSi">Sí, comparar y pasar las áreas</button><button id="vNo">No, es otro plano</button></div>`);
+  $('vNo').onclick = cerrarModal;
+  $('vSi').onclick = async () => {
+    $('vSi').disabled = true; $('vSi').textContent = 'Comparando…';
+    try {
+      const viejo = $('vViejo').value;
+      const d = await api(`obras/${encodeURIComponent(obra.nombre)}/version`, { method: 'POST', body: JSON.stringify({ viejo, nuevo: pid }) });
+      obra.areas = d.areas; obra.planos = d.planos; conCifras(d); visibles[viejo] = false; visibles[pid] = true;
+      const c = d.cuenta, mov = d.traslado[0] || d.traslado[1] ? `<p class="calc">El dibujo se movió ${fmt(d.traslado[0], 2)} m en X y ${fmt(d.traslado[1], 2)} m en Y; las áreas se movieron igual.</p>` : '';
+      fCambios = c.cambio + c.no_esta + c.nueva > 0; filtro = 'todas';
+      modal(`<h3 style="margin-top:0">Versión comparada</h3>
+        <table class="tz"><tr><td><b>${c.igual}</b></td><td>iguales: conservan su revisión</td></tr>
+        <tr><td><b style="color:var(--conf)">${c.cambio}</b></td><td>cambiaron: quedaron pendientes para corregir el contorno</td></tr>
+        <tr><td><b style="color:var(--no)">${c.no_esta}</b></td><td>ya no aparecen: pendientes (márcalas «No va» si ya no existen)</td></tr>
+        <tr><td><b>${c.nueva}</b></td><td>nuevas en este plano</td></tr></table>${mov}
+        <div class="fila" style="margin-top:10px"><button class="pri" id="vOk">${fCambios ? 'Revisar los cambios' : 'Listo'}</button></div>`);
+      $('vOk').onclick = () => { cerrarModal(); pintarTodo(); const p = obra.areas.find(esCambio); if (p) seleccionar(p.id, true); };
+      pintarTodo();
+    } catch (err) { $('vErr').textContent = err.message; $('vSi').disabled = false; $('vSi').textContent = 'Sí, comparar y pasar las áreas'; }
+  };
+}
 function pintarPlanos() {
-  $('planos').innerHTML = obra.planos.map((p, i) => `<label><input type="checkbox" data-p="${p.id}" ${visibles[p.id] ? 'checked' : ''}><span class="chip" style="background:${COLORES_PLANO[i % 4]}"></span><span><b>${esc(p.archivo)}</b><br><small style="color:var(--mut)">${fmt(p.entidades, 0)} entidades · ${p.areas_propuestas} áreas · ${fmt(p.segundos, 1)} s</small></span></label>`).join('') || '<small style="color:var(--mut)">Sin planos todavía.</small>';
+  $('planos').innerHTML = obra.planos.map((p, i) => `<label><input type="checkbox" data-p="${p.id}" ${visibles[p.id] ? 'checked' : ''}><span class="chip" style="background:${COLORES_PLANO[i % 4]}"></span><span><b>${esc(p.archivo)}</b>${p.reemplazado_por ? ' <small style="color:var(--mut)">(versión anterior)</small>' : ''}<br><small style="color:var(--mut)">${fmt(p.entidades, 0)} entidades · ${obra.areas.filter((a) => a.plano === p.archivo).length} áreas · ${fmt(p.segundos, 1)} s${p.reemplazado_por ? '' : ` · <a href="#" data-ver="${p.id}">es versión nueva de…</a>`}</small></span></label>`).join('') || '<small style="color:var(--mut)">Sin planos todavía.</small>';
   for (const c of $('planos').querySelectorAll('input')) c.onchange = () => { visibles[c.dataset.p] = c.checked; pintarLista(); dibujar(true); };
+  for (const l of $('planos').querySelectorAll('[data-ver]')) l.onclick = (e) => { e.preventDefault(); preguntarVersion(l.dataset.ver, true); };
 }
 
 // ---------- Lista y filtros ----------
@@ -266,11 +300,12 @@ function areasVisibles() {
   const q = $('buscar').value.trim().toLowerCase();
   const planosVis = new Set(obra.planos.filter((p) => visibles[p.id]).map((p) => p.archivo));
   return obra.areas.filter((a) => planosVis.has(a.plano) && (filtro === 'todas' || a.estado === filtro) && (!q || `${a.id} ${a.planta} ${a.nombre}`.toLowerCase().includes(q))
-    && (!fPlanta || a.planta === fPlanta) && (!fDifiere || difiere(a)) && (!fSinNombre || (sinNombre(a) && a.estado !== 'no_va')));
+    && (!fPlanta || a.planta === fPlanta) && (!fDifiere || difiere(a)) && (!fSinNombre || (sinNombre(a) && a.estado !== 'no_va')) && (!fCambios || esCambio(a)));
 }
 $('fPlanta').onchange = () => { fPlanta = $('fPlanta').value; pintarLista(); };
 $('fDifiere').onclick = () => { fDifiere = !fDifiere; pintarFiltros(); pintarLista(); };
 $('fSinNombre').onclick = () => { fSinNombre = !fSinNombre; pintarFiltros(); pintarLista(); };
+$('fCambios').onclick = () => { fCambios = !fCambios; pintarFiltros(); pintarLista(); };
 function pintarFiltros() {
   const n = (e) => obra.areas.filter((a) => e === 'todas' || a.estado === e).length;
   $('filtros').innerHTML = FILTROS.map(([k, t]) => `<button data-f="${k}" aria-pressed="${filtro === k}">${t} ${n(k)}</button>`).join('');
@@ -280,7 +315,9 @@ function pintarFiltros() {
   $('fPlanta').innerHTML = `<option value="">Todas las plantas</option>` + plantas.map((p) => `<option ${p === fPlanta ? 'selected' : ''}>${esc(p)}</option>`).join('');
   $('fDifiere').textContent = `Difieren ${obra.areas.filter(difiere).length}`; $('fDifiere').setAttribute('aria-pressed', fDifiere);
   $('fSinNombre').textContent = `Sin nombre ${obra.areas.filter((a) => sinNombre(a) && a.estado !== 'no_va').length}`; $('fSinNombre').setAttribute('aria-pressed', fSinNombre);
-  $('fDifiere').style.cssText = $('fSinNombre').style.cssText = 'min-height:32px;font-size:12px';
+  const nc = obra.areas.filter(esCambio).length; if (!nc) fCambios = false;
+  $('fCambios').hidden = !nc; $('fCambios').textContent = `Cambios ${nc}`; $('fCambios').setAttribute('aria-pressed', fCambios);
+  $('fDifiere').style.cssText = $('fSinNombre').style.cssText = $('fCambios').style.cssText = 'min-height:32px;font-size:12px';
 }
 $('buscar').oninput = () => pintarLista();
 function pintarLista() {
@@ -291,7 +328,7 @@ function pintarLista() {
     const pend = xs.filter((a) => a.estado === 'pendiente').length;
     const sub = xs.filter((a) => a.estado === 'va' || a.estado === 'por_confirmar').reduce((s, a) => s + a.cantidad, 0);
     h += `<div class="gr"><b title="${esc(planta)}">${esc(planta)}</b><span>${xs.length} · ${fmt(sub)} m²</span>${pend ? `<button data-planta="${esc(planta)}" title="Marca «Va» las ${pend} pendientes de esta planta (Ctrl+Z deshace)">Va a ${pend}</button>` : ''}${xs.some((a) => !a.lineal && a.estado !== 'no_va') ? `<button data-copiar="${esc(planta)}" title="Copia las áreas de esta planta a las plantas que tienen las mismas esquinas (quedan pendientes)">Copiar</button>` : ''}</div>`;
-    h += xs.map((a) => `<div class="it${sel === a.id ? ' sel' : ''}" data-id="${esc(a.id)}"><span class="e" style="background:${EST[a.estado][1]}" title="${EST[a.estado][0]}">${LETRA[a.estado]}</span><span class="t"><b>${esc(a.id)}</b> ${sinNombre(a) ? '<span class="falta">sin nombre</span>' : esc(a.nombre)}${difiere(a) ? ' <span style="color:var(--conf)" title="Difiere de la etiqueta del plano">≠</span>' : ''}<small>${a.lineal ? 'vertical · ' : ''}${esc(a.sistema || 'sin sistema')}${a.piezas > 1 ? ' · ×' + a.piezas + ' niveles' : ''}</small></span><span class="q">${fmt(a.cantidad)} m²</span></div>`).join('');
+    h += xs.map((a) => `<div class="it${sel === a.id ? ' sel' : ''}" data-id="${esc(a.id)}"><span class="e" style="background:${EST[a.estado][1]}" title="${EST[a.estado][0]}">${LETRA[a.estado]}</span><span class="t"><b>${esc(a.id)}</b> ${sinNombre(a) ? '<span class="falta">sin nombre</span>' : esc(a.nombre)}${difiere(a) ? ' <span style="color:var(--conf)" title="Difiere de la etiqueta del plano">≠</span>' : ''}${esCambio(a) ? ` <span class="falta" title="${({ cambio: 'El contorno cambió en el plano nuevo', no_esta: 'Ya no aparece en el plano nuevo', nueva: 'Nueva en esta versión del plano' })[a.version]}">${({ cambio: 'cambió', no_esta: 'ya no está', nueva: 'nueva' })[a.version]}</span>` : ''}<small>${a.lineal ? 'vertical · ' : ''}${esc(a.sistema || 'sin sistema')}${a.piezas > 1 ? ' · ×' + a.piezas + ' niveles' : ''}</small></span><span class="q">${fmt(a.cantidad)} m²</span></div>`).join('');
   }
   $('lista').innerHTML = h || (obra.areas.length ? '<p style="padding:14px;color:var(--mut)">Nada con este filtro.</p>'
     : `<div style="padding:14px;color:var(--mut);font-size:13px"><p style="margin-top:0"><b style="color:var(--ink)">Este plano no trae áreas marcadas</b>, así que no hay propuestas: es normal en el plano original del cliente.</p>

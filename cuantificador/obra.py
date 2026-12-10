@@ -199,6 +199,8 @@ def agregar_plano(nombre_obra: str, nombre_archivo: str, datos: bytes) -> dict:
     seg_t = time.time() - t
     pid = f"p{len(o['planos']) + 1}"
     (c / "cache" / f"{pid}.bin").write_bytes(plano.seg.tobytes())
+    (c / "cache" / f"{pid}-capa.bin").write_bytes(plano.seg_capa.tobytes())
+    (c / "cache" / f"{pid}-capas.json").write_text(json.dumps(plano.capas_seg, ensure_ascii=False), "utf-8")
     # Textos que pueden nombrar un área trazada a mano después (el plano no se vuelve a leer).
     (c / "cache" / f"{pid}-textos.json").write_text(json.dumps(
         [[t.capa, t.texto, round(t.x, 3), round(t.y, 3), t.alto] for t in A.textos_nombre(plano.textos)], ensure_ascii=False), "utf-8")
@@ -421,6 +423,123 @@ def guardar_zonas(nombre_obra: str, zonas: list, predeterminar: bool = False) ->
         f = RAIZ / "zonas-predeterminadas.json"
         f.write_text(json.dumps(limpias, ensure_ascii=False, indent=1), "utf-8")
     return {"zonas": limpias, "actualizadas": n, "areas": o["areas"], "_otras": _cifras(o)}
+
+
+def _segs_canon(s, tx: float = 0.0, ty: float = 0.0) -> set:
+    """Segmentos como conjunto comparable (1 cm), sin importar el sentido."""
+    import numpy as np
+
+    if not len(s):
+        return set()
+    a = np.round((s[:, :2] - (tx, ty)) / 0.01).astype(np.int64)
+    b = np.round((s[:, 2:] - (tx, ty)) / 0.01).astype(np.int64)
+    out = set()
+    for (x1, y1), (x2, y2) in zip(a.tolist(), b.tolist()):
+        if (x1, y1) == (x2, y2):
+            continue
+        out.add((x1, y1, x2, y2) if (x1, y1) <= (x2, y2) else (x2, y2, x1, y1))
+    return out
+
+
+def _dist_borde(x: float, y: float, pts: list) -> float:
+    mejor = 1e18
+    for i in range(len(pts)):
+        ax, ay = pts[i - 1]
+        bx, by = pts[i]
+        dx, dy = bx - ax, by - ay
+        L = dx * dx + dy * dy or 1e-12
+        t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / L))
+        mejor = min(mejor, ((ax + t * dx - x) ** 2 + (ay + t * dy - y) ** 2) ** 0.5)
+    return mejor
+
+
+def _traslado(viejo: dict, nuevo: dict) -> tuple[float, float]:
+    """Si el cliente movió el dibujo, los títulos de planta dicen cuánto (mediana); si no, 0."""
+    import statistics
+
+    tv = {t["texto"]: (t["x"], t["y"]) for t in viejo.get("titulos", [])}
+    d = [(t["x"] - tv[t["texto"]][0], t["y"] - tv[t["texto"]][1]) for t in nuevo.get("titulos", []) if t["texto"] in tv]
+    if not d:
+        return 0.0, 0.0
+    tx, ty = statistics.median(x for x, _ in d), statistics.median(y for _, y in d)
+    return (0.0, 0.0) if abs(tx) < 0.01 and abs(ty) < 0.01 else (tx, ty)
+
+
+def _lineas_cliente(nombre_obra: str, pid: str):
+    """Solo las líneas del cliente: sin nuestras capas SQ-*, para que un medido y un original se comparen igual."""
+    import numpy as np
+
+    from . import detectar
+
+    cache = carpeta(nombre_obra) / "cache"
+    seg = np.frombuffer((cache / f"{pid}.bin").read_bytes(), dtype=np.float32).reshape(-1, 4)
+    fc, fn = cache / f"{pid}-capa.bin", cache / f"{pid}-capas.json"
+    if fc.is_file() and fn.is_file():
+        capa = np.frombuffer(fc.read_bytes(), dtype=np.uint16)
+        nombres = json.loads(fn.read_text("utf-8"))
+        sq = np.array([n.upper().startswith(("SQ-", "SQ_")) for n in nombres] or [False], dtype=bool)
+        if len(capa) == len(seg):
+            seg = seg[~sq[np.minimum(capa, len(sq) - 1)]]
+    return detectar.Lineas(seg=np.ascontiguousarray(seg).tobytes())
+
+
+def comparar_version(nombre_obra: str, pid_viejo: str, pid_nuevo: str) -> dict:
+    """El cliente mandó otra versión del plano. Cada área del plano viejo pasa al nuevo con su ID:
+    - igual: las líneas del cliente alrededor del contorno no cambiaron → conserva su revisión.
+    - cambió: alguna línea a menos de 30 cm del contorno se movió → queda pendiente para revisar.
+    - no está: casi no quedan líneas ahí → pendiente con aviso.
+    Las áreas que el plano nuevo trae y no tenía el viejo quedan como «nueva»."""
+    o = cargar(nombre_obra)
+    pv = next((p for p in o["planos"] if p["id"] == pid_viejo), None)
+    pn = next((p for p in o["planos"] if p["id"] == pid_nuevo), None)
+    if pv is None or pn is None or pv is pn:
+        raise ValueError("Elige dos planos distintos de esta obra.")
+    lv, ln = _lineas_cliente(nombre_obra, pv["id"]), _lineas_cliente(nombre_obra, pn["id"])
+    tx, ty = _traslado(pv, pn)
+    marca = time.strftime("%Y-%m-%d %H:%M")
+    propuestas_nuevas = [d for d in o["areas"] if d["plano"] == pn["archivo"] and not d.get("manual")]
+    cuenta = {"igual": 0, "cambio": 0, "no_esta": 0, "nueva": 0}
+    usadas: set[str] = set()
+    for d in [x for x in o["areas"] if x["plano"] == pv["archivo"]]:
+        pts = [[x + tx, y + ty] for x, y in d["pts"]]
+        xs, ys = [q[0] for q in d["pts"]], [q[1] for q in d["pts"]]
+        caja = (min(xs) - 0.3, min(ys) - 0.3, max(xs) + 0.3, max(ys) + 0.3)
+        sv = _segs_canon(lv.en_caja(*caja))
+        sn = _segs_canon(ln.en_caja(caja[0] + tx, caja[1] + ty, caja[2] + tx, caja[3] + ty), tx, ty)
+        distintos = sv ^ sn
+        cerca = [q for q in distintos if _dist_borde((q[0] + q[2]) / 200, (q[1] + q[3]) / 200, d["pts"]) < 0.3
+                 and ((q[2] - q[0]) ** 2 + (q[3] - q[1]) ** 2) ** 0.5 > 5]
+        quedan = len(sv & sn) / len(sv) if sv else 1.0
+        estado_v = "no_esta" if sv and quedan < 0.2 else "cambio" if cerca else "igual"
+        # la misma área ya propuesta en el plano nuevo (capa SQ o pretil): se quita para no duplicar
+        cx, cy = sum(q[0] for q in pts) / len(pts), sum(q[1] for q in pts) / len(pts)
+        for e in propuestas_nuevas:
+            if e["id"] in usadas or bool(e.get("lineal")) != bool(d.get("lineal")):
+                continue
+            ex = sum(q[0] for q in e["pts"]) / len(e["pts"]); ey = sum(q[1] for q in e["pts"]) / len(e["pts"])
+            if abs(ex - cx) < 0.05 and abs(ey - cy) < 0.05 and abs(_area_obj(e).cantidad / max(e.get("piezas", 1), 1)
+                                                                   - _area_obj(d).cantidad / max(d.get("piezas", 1), 1)) < 0.01 * max(1, _area_obj(d).cantidad):
+                usadas.add(e["id"])
+                break
+        d["plano"] = pn["archivo"]
+        d["pts"] = pts
+        d["version"] = estado_v
+        cuenta[estado_v] += 1
+        if estado_v != "igual" and d["estado"] != "no_va":
+            d["estado"] = "pendiente"
+            aviso = "el contorno cambió en el plano nuevo" if estado_v == "cambio" else "ya no aparece en el plano nuevo"
+            d["nota"] = (f"Versión {pn['archivo']} ({marca}): {aviso}. " + (d.get("nota") or "")).strip()[:300]
+        d.setdefault("historial", []).append({"cuando": marca, "antes": {"plano": pv["archivo"], "version": estado_v}})
+    o["areas"] = [d for d in o["areas"] if d["id"] not in usadas]
+    for d in o["areas"]:
+        if d["plano"] == pn["archivo"] and "version" not in d:
+            d["version"] = "nueva"
+            cuenta["nueva"] += 1
+    pv["reemplazado_por"] = pn["archivo"]
+    pn["version_de"] = pv["archivo"]
+    _rehacer_descuentos(o)
+    guardar(o)
+    return {"cuenta": cuenta, "traslado": [tx, ty], "areas": o["areas"], "planos": o["planos"], "_otras": _cifras(o)}
 
 
 def borrar_area(nombre_obra: str, ident: str) -> dict:
