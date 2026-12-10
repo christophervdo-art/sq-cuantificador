@@ -250,15 +250,18 @@ function pintarLista() {
   for (const [planta, xs] of grupos) {
     const pend = xs.filter((a) => a.estado === 'pendiente').length;
     const sub = xs.filter((a) => a.estado === 'va' || a.estado === 'por_confirmar').reduce((s, a) => s + a.cantidad, 0);
-    h += `<div class="gr"><b title="${esc(planta)}">${esc(planta)}</b><span>${xs.length} · ${fmt(sub)} m²</span>${pend ? `<button data-planta="${esc(planta)}" title="Marca «Va» las ${pend} pendientes de esta planta (Ctrl+Z deshace)">Va a ${pend}</button>` : ''}</div>`;
-    h += xs.map((a) => `<div class="it${sel === a.id ? ' sel' : ''}" data-id="${esc(a.id)}"><span class="e" style="background:${EST[a.estado][1]}" title="${EST[a.estado][0]}">${LETRA[a.estado]}</span><span class="t"><b>${esc(a.id)}</b> ${sinNombre(a) ? '<span class="falta">sin nombre</span>' : esc(a.nombre)}${difiere(a) ? ' <span style="color:var(--conf)" title="Difiere de la etiqueta del plano">≠</span>' : ''}<small>${esc(a.sistema || 'sin sistema')}${a.piezas > 1 ? ' · ×' + a.piezas + ' niveles' : ''}</small></span><span class="q">${fmt(a.cantidad)} m²</span></div>`).join('');
+    h += `<div class="gr"><b title="${esc(planta)}">${esc(planta)}</b><span>${xs.length} · ${fmt(sub)} m²</span>${pend ? `<button data-planta="${esc(planta)}" title="Marca «Va» las ${pend} pendientes de esta planta (Ctrl+Z deshace)">Va a ${pend}</button>` : ''}${xs.some((a) => !a.lineal && a.estado !== 'no_va') ? `<button data-copiar="${esc(planta)}" title="Copia las áreas de esta planta a las plantas que tienen las mismas esquinas (quedan pendientes)">Copiar</button>` : ''}</div>`;
+    h += xs.map((a) => `<div class="it${sel === a.id ? ' sel' : ''}" data-id="${esc(a.id)}"><span class="e" style="background:${EST[a.estado][1]}" title="${EST[a.estado][0]}">${LETRA[a.estado]}</span><span class="t"><b>${esc(a.id)}</b> ${sinNombre(a) ? '<span class="falta">sin nombre</span>' : esc(a.nombre)}${difiere(a) ? ' <span style="color:var(--conf)" title="Difiere de la etiqueta del plano">≠</span>' : ''}<small>${a.lineal ? 'vertical · ' : ''}${esc(a.sistema || 'sin sistema')}${a.piezas > 1 ? ' · ×' + a.piezas + ' niveles' : ''}</small></span><span class="q">${fmt(a.cantidad)} m²</span></div>`).join('');
   }
   $('lista').innerHTML = h || (obra.areas.length ? '<p style="padding:14px;color:var(--mut)">Nada con este filtro.</p>'
     : `<div style="padding:14px;color:var(--mut);font-size:13px"><p style="margin-top:0"><b style="color:var(--ink)">Este plano no trae áreas marcadas</b>, así que no hay propuestas: es normal en el plano original del cliente.</p>
        <p>1. Acércate (rueda del ratón) a una terraza, baño o azotea.<br>2. Tecla <kbd>R</kbd> («Clic en el cuarto») y clic dentro del cuarto: toma el contorno y le pone el nombre del texto del plano.<br>3. Si se sale por una puerta, usa <kbd>T</kbd> («Trazar área») y marca las esquinas.</p>
-       <p>Si ya tienes un medido anterior (capa SQ-IMPER-MEDIDO), agrégalo también: sus áreas aparecen aquí para revisar.</p></div>`);
+       <p>Si ya tienes un medido anterior (capa SQ-IMPER-MEDIDO), agrégalo también: sus áreas aparecen aquí para revisar.</p>
+       <p>Pretiles y chaflanes: en AutoCAD dibuja una línea sobre el pretil en la capa <b>SQ-PRETIL-060</b> (60 = altura en cm; también SQ-CHAFLAN-015, SQ-ZOCLO-010). Al agregar el plano salen como áreas verticales: largo × altura.</p>
+       <p>Plantas tipo: mide una planta completa y usa «Copiar» en su encabezado; la herramienta busca las mismas esquinas en las otras plantas.</p></div>`);
   for (const d of $('lista').querySelectorAll('.it')) d.onclick = () => seleccionar(d.dataset.id, true);
-  for (const b of $('lista').querySelectorAll('.gr button')) b.onclick = () => vaATodas(b.dataset.planta);
+  for (const b of $('lista').querySelectorAll('.gr button[data-planta]')) b.onclick = () => vaATodas(b.dataset.planta);
+  for (const b of $('lista').querySelectorAll('.gr button[data-copiar]')) b.onclick = () => copiarAPlantas(obra.areas.filter((a) => a.planta === b.dataset.copiar && !a.lineal && a.estado !== 'no_va').map((a) => a.id), b.dataset.copiar);
 }
 async function vaATodas(planta) {
   const xs = areasVisibles().filter((a) => a.planta === planta && a.estado === 'pendiente');
@@ -302,7 +305,7 @@ function pintarFicha() {
   f.style.display = 'block';
   f.innerHTML = `<h3>${esc(a.id)}</h3><div class="calc">${esc(a.origen)}</div>
     <div class="cant">${fmt(a.cantidad)} m²</div>
-    <div class="calc">(${fmt(a.area)} m²${a.descuento ? ' − ' + fmt(a.descuento) + ' m² de áreas interiores' : ''} + ${fmt(a.perimetro_muro)} m × ${fmt(a.altura)} m)${a.piezas > 1 ? ' × ' + a.piezas + ' niveles' : ''}</div>
+    ${a.lineal ? `<div class="calc">Vertical: ${fmt(a.perimetro_muro)} m de largo × ${fmt(a.altura)} m de altura${a.piezas > 1 ? ' × ' + a.piezas + ' niveles' : ''}</div>` : `<div class="calc">(${fmt(a.area)} m²${a.descuento ? ' − ' + fmt(a.descuento) + ' m² de áreas interiores' : ''} + ${fmt(a.perimetro_muro)} m × ${fmt(a.altura)} m)${a.piezas > 1 ? ' × ' + a.piezas + ' niveles' : ''}</div>`}
     ${a.cantidad_plano != null ? `<div class="calc" ${dif ? `style="color:${lejos ? 'var(--no)' : 'var(--conf)'};font-weight:600"` : ''}>Etiqueta en el plano: ${fmt(a.cantidad_plano)} m² por nivel${dif ? ` (difiere ${fmt(a.cantidad / Math.max(a.piezas, 1) - a.cantidad_plano)} m²${lejos ? ', más de 20 %' : ''})` : ''}</div>` : ''}
     <div class="est"><button class="va" data-e="va" aria-pressed="${a.estado === 'va'}">Va</button><button class="no" data-e="no_va" aria-pressed="${a.estado === 'no_va'}">No va</button><button class="cf" data-e="por_confirmar" aria-pressed="${a.estado === 'por_confirmar'}">Por confirmar</button></div>
     <label>Nombre del área (lo lee la app; máx. 60)<input data-k="nombre" maxlength="60" value="${esc(a.nombre)}" placeholder="p. ej. Terraza depto A"></label>
@@ -312,7 +315,8 @@ function pintarFicha() {
     <div class="dos"><label>Altura (m)<input data-k="altura" type="number" step="0.05" min="0" max="6" value="${d2(a.altura)}"></label><label title="Perímetro con muro, donde sube la impermeabilización">Muro (m)<input data-k="perimetro_muro" type="number" step="0.01" min="0" value="${d2(a.perimetro_muro)}"></label><label>Niveles<input data-k="piezas" type="number" step="1" min="1" max="60" value="${a.piezas}"></label></div>
     <div class="calc" style="margin-top:4px">Perímetro total ${fmt(a.perimetro)} m. Arrastra los vértices en el plano para corregir el contorno.</div>
     <label>Nota<textarea data-k="nota" rows="2">${esc(a.nota)}</textarea></label>
-    ${a.manual ? '<div class="fila" style="margin-top:10px"><button id="btnBorrar" style="color:var(--no)">Borrar esta área (trazada a mano)</button></div>' : ''}`;
+    <div class="fila" style="margin-top:10px;gap:6px;flex-wrap:wrap">${a.lineal ? '' : '<button id="btnCopiar" title="Busca las mismas esquinas en las otras plantas del plano y crea una copia pendiente en cada una">Copiar a plantas iguales</button>'}${a.manual ? '<button id="btnBorrar" style="color:var(--no)">Borrar esta área (trazada a mano)</button>' : ''}</div>`;
+  if ($('btnCopiar')) $('btnCopiar').onclick = () => copiarAPlantas([a.id], a.id);
   if ($('btnBorrar')) $('btnBorrar').onclick = () => borrarArea(a.id);
   for (const b of f.querySelectorAll('.est button')) b.onclick = () => cambiar(a.id, { estado: a.estado === b.dataset.e ? 'pendiente' : b.dataset.e });
   for (const i of f.querySelectorAll('[data-k]')) i.onchange = () => cambiar(a.id, { [i.dataset.k]: i.type === 'number' ? Number(i.value) : i.value });
@@ -336,6 +340,19 @@ async function cambiar(id, cambios, opc = {}) {
     if (opc.prev && prev.pts) a0.pts = prev.pts; // el vértice regresa a donde estaba
     aviso(e.message, 6000); pintarFicha(); dibujar(); return false;
   }
+}
+async function copiarAPlantas(ids, que) {
+  aviso('Buscando las mismas esquinas en las otras plantas…', 20000);
+  try {
+    const d = await api(`obras/${encodeURIComponent(obra.nombre)}/copiar`, { method: 'POST', body: JSON.stringify({ ids }) });
+    conCifras(d);
+    if (!d.nuevas.length) { aviso(`No encontré las mismas esquinas en otras plantas para ${que}. Mídela a mano en cada planta.`, 7000); return; }
+    obra.areas.push(...d.nuevas); deshacer.push(d.nuevas.map((x) => ({ id: x.id, borrar: true })));
+    const plantas = [...new Set(d.nuevas.map((x) => x.planta))];
+    pintarFiltros(); pintarLista(); pintarTotales(); pintarFicha(); dibujar();
+    const n = d.nuevas.length;
+    aviso(`${n} copia${n === 1 ? '' : 's'} pendiente${n === 1 ? '' : 's'} en ${plantas.length} planta${plantas.length === 1 ? '' : 's'}: ${plantas.join(', ')}. Revísalas una por una (Ctrl+Z las quita).`, 9000);
+  } catch (e) { aviso(e.message, 6000); }
 }
 async function borrarArea(id) {
   try {
@@ -431,10 +448,10 @@ function dibujar(completo) {
   const colorSis = (s) => (obra.reglas.sistemas || {})[s]?.color || '#888';
   for (const a of obra.areas) {
     if (!planosVis.has(a.plano) || a.estado === 'no_va' && a.id !== sel) continue;
-    ctx.beginPath(); a.pts.forEach(([x, y], i) => { const [px, py] = aPantalla(x, y); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }); ctx.closePath();
+    ctx.beginPath(); a.pts.forEach(([x, y], i) => { const [px, py] = aPantalla(x, y); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }); if (!a.lineal) ctx.closePath();
     const c = a.estado === 'no_va' ? '#8a96a1' : a.estado === 'por_confirmar' || a.grupo === 'por_confirmar' ? '#c46a00' : colorSis(a.sistema);
-    ctx.globalAlpha = a.estado === 'pendiente' ? 0.12 : 0.28; ctx.fillStyle = c; ctx.fill();
-    ctx.globalAlpha = 1; ctx.lineWidth = a.id === sel ? 2.5 : 1; ctx.strokeStyle = a.id === sel ? '#e0007a' : c;
+    if (!a.lineal) { ctx.globalAlpha = a.estado === 'pendiente' ? 0.12 : 0.28; ctx.fillStyle = c; ctx.fill(); }
+    ctx.globalAlpha = 1; ctx.lineWidth = a.lineal ? (a.id === sel ? 4 : 3) : a.id === sel ? 2.5 : 1; ctx.strokeStyle = a.id === sel ? '#e0007a' : c;
     ctx.setLineDash(a.estado === 'pendiente' || a.estado === 'no_va' ? [4, 3] : []); ctx.stroke(); ctx.setLineDash([]);
     if (view.k > 4) { const [cx, cy] = aPantalla(a.pts.reduce((s, p) => s + p[0], 0) / a.pts.length, a.pts.reduce((s, p) => s + p[1], 0) / a.pts.length); ctx.fillStyle = '#15191d'; ctx.font = '11px Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(a.id, cx, cy); }
   }
@@ -482,7 +499,9 @@ cv.addEventListener('pointerup', (e) => {
   else if (!arrastre.movio) {
     const [x, y] = aPlano(px, py), planosVis = new Set(obra.planos.filter((p) => visibles[p.id]).map((p) => p.archivo));
     const dentro = (pts) => { let d = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) d = !d; } return d; };
-    const hits = obra.areas.filter((a) => planosVis.has(a.plano) && dentro(a.pts)).sort((a, b) => a.area - b.area);
+    const cerca = (pts) => { const lim = 8 / view.k; for (let i = 1; i < pts.length; i++) { const [ax, ay] = pts[i - 1], [bx, by] = pts[i], dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L)); if (Math.hypot(ax + t * dx - x, ay + t * dy - y) < lim) return true; } return false; };
+    const lin = obra.areas.filter((a) => planosVis.has(a.plano) && a.lineal && cerca(a.pts));
+    const hits = lin.length ? lin : obra.areas.filter((a) => planosVis.has(a.plano) && !a.lineal && dentro(a.pts)).sort((a, b) => a.area - b.area);
     if (hits.length) seleccionar(hits[0].id, false); else { sel = null; pintarLista(); pintarFicha(); dibujar(); }
   }
   arrastre = null;

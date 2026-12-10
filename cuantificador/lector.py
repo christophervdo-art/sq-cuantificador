@@ -18,6 +18,8 @@ logging.getLogger("ezdxf").setLevel(logging.ERROR)
 
 # Entidades que no se dibujan como líneas (texto y rellenos).
 NO_DIBUJAR = {"TEXT", "MTEXT", "ATTRIB", "ATTDEF", "HATCH", "SOLID", "IMAGE", "WIPEOUT", "POINT", "MPOLYGON"}
+# Verticales con la altura en centímetros en el nombre de la capa: SQ-PRETIL-060, SQ-CHAFLAN-015, SQ-MURO-180…
+VERTICAL = re.compile(r"^SQ[-_ ](PRETIL|CHAFL[AÁ]N|MURO|ZOCLO|VERTICAL)[-_ ]?(\d{2,3})$", re.I)
 # Etiqueta de una partida medida: «BSL-001 531.53m2» o «LH02-003 12.5 m2».
 ETIQUETA = re.compile(r"^\s*([A-Z0-9]+-[A-Z0-9-]*\d)\s+([\d.,]+)\s*m2?\s*$", re.I)
 
@@ -63,6 +65,12 @@ class Plano:
     seg: array = field(repr=False)  # x1,y1,x2,y2 en float32
     poligonos: list[Poligono] = field(default_factory=list, repr=False)
     textos: list[Texto] = field(default_factory=list, repr=False)
+    # Capa de cada segmento (índice en capas_seg) y bloques insertados (nombre, x, y), para la detección automática.
+    seg_capa: array = field(default_factory=lambda: array("H"), repr=False)
+    capas_seg: list[str] = field(default_factory=list, repr=False)
+    bloques: list[tuple[str, str, float, float]] = field(default_factory=list, repr=False)
+    # Líneas de verticales (abiertas o cerradas) en capas SQ-PRETIL-060…: (capa, color, puntos, cerrada)
+    verticales: list[tuple[str, int, list, bool]] = field(default_factory=list, repr=False)
     caja: tuple[float, float, float, float] = (0, 0, 0, 0)
 
 
@@ -86,11 +94,23 @@ def leer(ruta: str, nombre: str | None = None, max_segmentos: int = 8_000_000) -
     capas: dict[str, int] = {}
     poligonos: list[Poligono] = []
     textos: list[Texto] = []
+    bloques: list[tuple[str, str, float, float]] = []
+    verticales: list[tuple[str, int, list, bool]] = []
     for e in msp:
         capa = e.dxf.layer
         capas[capa] = capas.get(capa, 0) + 1
         t = e.dxftype()
         try:
+            if VERTICAL.match(capa) and t in ("LWPOLYLINE", "LINE", "POLYLINE"):
+                if t == "LINE":
+                    pts, cerrada = [(e.dxf.start.x, e.dxf.start.y), (e.dxf.end.x, e.dxf.end.y)], False
+                elif t == "LWPOLYLINE":
+                    pts, cerrada = _pts_lw(e), bool(e.closed)
+                else:
+                    pts, cerrada = [(v.dxf.location.x, v.dxf.location.y) for v in e.vertices], bool(e.is_closed)
+                if len(pts) >= 2:
+                    verticales.append((capa, e.dxf.color, pts, cerrada))
+                continue
             if t == "LWPOLYLINE" and e.closed and len(e) >= 3:
                 poligonos.append(Poligono(capa, e.dxf.color, _pts_lw(e), t))
             elif t == "POLYLINE" and e.is_closed and e.is_2d_polyline:
@@ -103,6 +123,8 @@ def leer(ruta: str, nombre: str | None = None, max_segmentos: int = 8_000_000) -
                     pts = [(v.x, v.y) for v in _p.from_hatch_boundary_path(bp).flattening(0.01)]
                     if len(pts) >= 4:
                         poligonos.append(Poligono(capa, e.dxf.color, pts[:-1], t))
+            elif t == "INSERT":
+                bloques.append((e.dxf.name, capa, e.dxf.insert.x, e.dxf.insert.y))
             elif t in ("TEXT", "MTEXT"):
                 ins = e.dxf.insert
                 alto = e.dxf.char_height if t == "MTEXT" else e.dxf.height
@@ -111,6 +133,8 @@ def leer(ruta: str, nombre: str | None = None, max_segmentos: int = 8_000_000) -
             continue
 
     seg = array("f")
+    seg_capa = array("H")
+    indice: dict[str, int] = {}
     x0 = y0 = math.inf
     x1 = y1 = -math.inf
     entidades = (e for e in msp if e.dxftype() not in NO_DIBUJAR)
@@ -118,8 +142,11 @@ def leer(ruta: str, nombre: str | None = None, max_segmentos: int = 8_000_000) -
         if p.entity is not None and p.entity.dxftype() in NO_DIBUJAR:
             continue
         v = list(p.vertices())
+        nc = p.entity.dxf.layer if p.entity is not None else "0"
+        ic = indice.setdefault(nc, len(indice)) if len(indice) < 65000 else 0
         for a, b in zip(v, v[1:]):
             seg.extend((a.x, a.y, b.x, b.y))
+            seg_capa.append(ic)
             x0 = min(x0, a.x, b.x); x1 = max(x1, a.x, b.x)
             y0 = min(y0, a.y, b.y); y1 = max(y1, a.y, b.y)
         if len(seg) >= max_segmentos * 4:
@@ -133,6 +160,10 @@ def leer(ruta: str, nombre: str | None = None, max_segmentos: int = 8_000_000) -
         seg=seg,
         poligonos=poligonos,
         textos=textos,
+        seg_capa=seg_capa,
+        capas_seg=list(indice),
+        bloques=bloques,
+        verticales=verticales,
         caja=(x0, y0, x1, y1) if x0 != math.inf else (0, 0, 1, 1),
     )
 

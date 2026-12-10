@@ -110,12 +110,12 @@ def areas_de(o: dict) -> list[A.Area]:
     return [_area_obj(d) for d in o["areas"]]
 
 
-def _validar_pts(pts) -> list[list[float]]:
+def _validar_pts(pts, minimo: int = 3) -> list[list[float]]:
     try:
         limpio = [[float(x), float(y)] for x, y in pts]
     except (TypeError, ValueError):
         raise ValueError("Contorno no válido.") from None
-    if not 3 <= len(limpio) <= 5000 or not all(abs(c) < 1e9 for q in limpio for c in q):
+    if not minimo <= len(limpio) <= 5000 or not all(abs(c) < 1e9 for q in limpio for c in q):
         raise ValueError("Contorno no válido.")
     return limpio
 
@@ -238,7 +238,7 @@ def actualizar_area(nombre_obra: str, ident: str, cambios: dict) -> dict:
                 if k in ("nombre", "planta", "nota"):
                     v = str(v)[:300]
                 if k == "pts":
-                    v = _validar_pts(v)
+                    v = _validar_pts(v, 2 if d.get("lineal") else 3)
                 d[k] = v
             a = _area_obj(d)
             if "pts" in cambios:
@@ -287,6 +287,56 @@ def _textos(nombre_obra: str, pid: str) -> list:
     if not re.fullmatch(r"p\d+", pid) or not f.is_file():
         return []
     return [lector.Texto(*t) for t in json.loads(f.read_text("utf-8"))]
+
+
+_lineas_cache: dict = {}
+
+
+def _lineas(nombre_obra: str, pid: str):
+    from . import detectar
+
+    f = carpeta(nombre_obra) / "cache" / f"{pid}.bin"
+    clave = (str(f), f.stat().st_mtime)
+    if clave not in _lineas_cache:
+        _lineas_cache.clear()
+        _lineas_cache[clave] = detectar.Lineas(seg=f.read_bytes())
+    return _lineas_cache[clave]
+
+
+def copiar_a_plantas(nombre_obra: str, ids: list[str]) -> dict:
+    """Copia cada área a las otras plantas donde existen las mismas esquinas (plantas tipo). Quedan pendientes."""
+    from . import detectar
+
+    o = cargar(nombre_obra)
+    nuevas = []
+    for ident in ids:
+        d = next((x for x in o["areas"] if x["id"] == ident), None)
+        if d is None or d.get("lineal"):
+            continue
+        plano = next(p for p in o["planos"] if p["archivo"] == d["plano"])
+        titulos = [lector.Texto("", t["texto"], t["x"], t["y"], 0) for t in plano.get("titulos", [])]
+        ocupadas = [x["pts"] for x in o["areas"] if x["plano"] == d["plano"] and x["estado"] != "no_va"]
+        copias = detectar.copiar_a_plantas([{"pts": d["pts"], "nombre": d["nombre"], "zona": {}, "x": 0, "y": 0, "hueco": 0, "de": ""}],
+                                           _lineas(nombre_obra, plano["id"]), titulos, lambda x, y: A._planta_de(x, y, titulos), ocupadas)
+        for c in copias:
+            o["siguiente"] = _siguiente(o)
+            nid = f"{o['prefijo']}-{o['siguiente']:03d}"
+            o["siguiente"] += 1
+            cx = sum(q[0] for q in c["pts"]) / len(c["pts"]); cy = sum(q[1] for q in c["pts"]) / len(c["pts"])
+            planta = A._planta_de(cx, cy, titulos)
+            muro_todo = abs((d.get("perimetro_muro") or 0) - (d.get("perimetro") or 0)) < 1e-6
+            a = A.Area(id=nid, plano=d["plano"], planta=planta, nombre=d["nombre"], sistema=d["sistema"], grupo=d["grupo"],
+                       pts=c["pts"], area=0, perimetro=0, perimetro_muro=0, altura=d["altura"], piezas=lector.niveles_de(planta),
+                       origen=f"{d['plano']} · copia de {ident}", estado="pendiente", manual=True,
+                       nota=f"Copiada de {ident} ({d['planta']}).")
+            A.recalcular(a)
+            a.perimetro_muro = a.perimetro if muro_todo else min(d.get("perimetro_muro") or 0, a.perimetro)
+            o["areas"].append(a.a_dict())
+            nuevas.append(nid)
+    if nuevas:
+        _rehacer_descuentos(o)
+        guardar(o)
+    return {"nuevas": [x for x in o["areas"] if x["id"] in nuevas], "_otras": _cifras(o)}
 
 
 def borrar_area(nombre_obra: str, ident: str) -> dict:

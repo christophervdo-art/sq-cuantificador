@@ -113,14 +113,25 @@ def dxf_marcado(original: str, destino: str, areas: list[Area], plano: str) -> i
         if capa not in doc.layers:
             doc.layers.add(capa)
     # Se quitan las marcas anteriores para no duplicarlas; se vuelven a dibujar las revisadas.
-    for e in list(msp.query('*[layer=="SQ-IMPER-MEDIDO" | layer=="SQ-IMPER-RELLENO"]')):
-        msp.delete_entity(e)
+    for e in list(msp):
+        capa = e.dxf.get("layer", "").upper()
+        if capa in ("SQ-IMPER-MEDIDO", "SQ-IMPER-RELLENO") or capa.startswith("SQ-VERTICAL-"):
+            msp.delete_entity(e)
     n = 0
     for a in exportables(areas):
         if a.plano != plano:
             continue
         color = 40 if a.estado == "por_confirmar" or a.grupo == "por_confirmar" else COLOR_SISTEMA.get(a.sistema, 1)
         pts = [tuple(p) for p in a.pts]
+        if a.lineal:  # vertical: línea en su capa con la altura en el nombre (se vuelve a leer igual)
+            capa = f"SQ-VERTICAL-{round(a.altura * 100):03d}"
+            if capa not in doc.layers:
+                doc.layers.add(capa)
+            msp.add_lwpolyline(pts, close=False, dxfattribs={"layer": capa, "color": color})
+            msp.add_text(f"{a.id} {a.cantidad / max(a.piezas, 1):.2f}m2", height=0.15,
+                         dxfattribs={"layer": "SQ-IMPER-MEDIDO", "color": color, "insert": pts[0]})
+            n += 1
+            continue
         msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "SQ-IMPER-MEDIDO", "color": color})
         h = msp.add_hatch(color=color, dxfattribs={"layer": "SQ-IMPER-RELLENO"})
         h.paths.add_polyline_path(pts, is_closed=True)

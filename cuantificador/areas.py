@@ -12,7 +12,7 @@ import math
 import re
 from dataclasses import asdict, dataclass, field
 
-from .lector import ETIQUETA, PALABRAS_PLANTA, Plano, Poligono, Texto, niveles_de, titulos_de_planta
+from .lector import ETIQUETA, PALABRAS_PLANTA, VERTICAL, Plano, Poligono, Texto, niveles_de, titulos_de_planta
 
 ESTADOS = ("pendiente", "va", "no_va", "por_confirmar")
 GRUPOS = ("base", "opcional", "por_confirmar")
@@ -38,6 +38,7 @@ class Area:
     cantidad_plano: float | None = None
     descuento: float = 0.0
     manual: bool = False
+    lineal: bool = False  # vertical por línea (pretil, chaflán): sin superficie, cantidad = largo × altura
     historial: list[dict] = field(default_factory=list)
 
     @property
@@ -68,7 +69,14 @@ def _per_pts(pts) -> float:
     return sum(math.dist(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts)))
 
 
+def _largo(pts) -> float:
+    return sum(math.dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1))
+
+
 def recalcular(a: Area) -> Area:
+    if a.lineal:
+        a.area, a.perimetro = 0.0, round(_largo(a.pts), 4)
+        return a
     a.area = round(_area_pts(a.pts), 4)
     a.perimetro = round(_per_pts(a.pts), 4)
     return a
@@ -141,6 +149,23 @@ def proponer(plano: Plano, reglas: dict, prefijo: str, inicio: int = 1) -> list[
                 and any(c in p.capa.lower() for c in candidatas) \
                 and not any(_dentro(*p.centro, m.pts) for m in medidos):
             areas.append(nueva(p, f"{prefijo}-{n:03d}", None, f"{plano.nombre} · capa {p.capa} (propuesta)")); n += 1
+    # Verticales por capa (F2): SQ-PRETIL-060 = pretil de 0.60 m; la línea puede ser abierta o cerrada.
+    for capa, color, pts, cerrada in plano.verticales:
+        m = VERTICAL.match(capa)
+        tipo, altura = m.group(1).capitalize().replace("Chaflan", "Chaflán"), int(m.group(2)) / 100
+        if cerrada:
+            pts = list(pts) + [pts[0]]
+        largo = _largo(pts)
+        if largo < 0.05:
+            continue
+        cx, cy = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+        planta = _planta_de(cx, cy, titulos)
+        areas.append(Area(id=f"{prefijo}-{n:03d}", plano=plano.nombre, planta=planta, nombre=f"{tipo} h={altura:.2f} m",
+                          sistema=sistema_color.get(str(color), ""), grupo="base",
+                          pts=[[round(x, 4), round(y, 4)] for x, y in pts], area=0.0, perimetro=round(largo, 4),
+                          perimetro_muro=round(largo, 4), altura=altura, piezas=niveles_de(planta),
+                          origen=f"{plano.nombre} · capa {capa}", lineal=True))
+        n += 1
     # Sin sistema por color (p. ej. naranja «Por confirmar»): el sistema más usado del plano, con nota.
     usados_sis = [a.sistema for a in areas if a.sistema]
     if usados_sis:
@@ -148,11 +173,18 @@ def proponer(plano: Plano, reglas: dict, prefijo: str, inicio: int = 1) -> list[
         for a in areas:
             if not a.sistema:
                 a.sistema, a.nota = comun, (a.nota + " Sistema supuesto: el más usado del plano.").strip()
-                a.altura = sistemas.get(comun, {}).get("altura", a.altura)
+                if not a.lineal:
+                    a.altura = sistemas.get(comun, {}).get("altura", a.altura)
+    else:
+        for a in areas:
+            if not a.sistema and a.lineal:
+                a.sistema, a.nota = next(iter(sistemas), ""), "Sistema supuesto: revisa."
+
     descontar_interiores(areas)
     candidatos = textos_nombre(plano.textos)
     for a in areas:
-        a.nombre = nombre_propuesto(a.pts, candidatos, [b.pts for b in areas if _contiene(a, b)])
+        if not a.lineal:
+            a.nombre = nombre_propuesto(a.pts, candidatos, [b.pts for b in areas if _contiene(a, b)])
     _nombres_de_planta_tipo(areas, titulos)
     for a in areas:
         if a.cantidad_plano is not None and a.perimetro_muro > 0:
@@ -162,7 +194,7 @@ def proponer(plano: Plano, reglas: dict, prefijo: str, inicio: int = 1) -> list[
 
 
 def _contiene(a: Area, b: Area) -> bool:
-    return b is not a and b.plano == a.plano and b.area < a.area and all(_dentro(x, y, a.pts) for x, y in b.pts[:: max(1, len(b.pts) // 8)])
+    return b is not a and not a.lineal and not b.lineal and b.plano == a.plano and b.area < a.area and all(_dentro(x, y, a.pts) for x, y in b.pts[:: max(1, len(b.pts) // 8)])
 
 
 def descontar_interiores(areas: list[Area]) -> None:

@@ -192,6 +192,78 @@ class Captura(unittest.TestCase):
         self.assertEqual(r["filas"], 0)
 
 
+def dxf_fase2(ruta: Path) -> None:
+    """Dos plantas iguales (PLANTA BAJA en x=0, NIVEL 2 en x=30), un cuarto 4×3 con muros en cada una,
+    un pretil abierto de 10 m en SQ-PRETIL-060 y un chaflán cerrado 4×4 en SQ-CHAFLAN-015."""
+    d = ezdxf.new("R2018")
+    d.header["$INSUNITS"] = 6
+    m = d.modelspace()
+    for capa in ("A-MUROS", "A-TEXTO", "SQ-PRETIL-060", "SQ-CHAFLAN-015"):
+        d.layers.add(capa)
+    for x0, titulo in ((0, "PLANTA BAJA"), (30, "NIVEL 2")):
+        m.add_text(titulo, height=0.65, dxfattribs={"layer": "A-TEXTO", "insert": (x0 + 5, -3)})
+        esq = [(x0 + 2, 2), (x0 + 6, 2), (x0 + 6, 5), (x0 + 2, 5)]
+        for i in range(4):
+            m.add_line(esq[i], esq[(i + 1) % 4], dxfattribs={"layer": "A-MUROS"})
+    m.add_lwpolyline([(0, 10), (10, 10)], dxfattribs={"layer": "SQ-PRETIL-060"})
+    m.add_lwpolyline([(12, 10), (16, 10), (16, 14), (12, 14)], close=True, dxfattribs={"layer": "SQ-CHAFLAN-015"})
+    d.saveas(ruta)
+
+
+class FaseDos(unittest.TestCase):
+    """F2: verticales por capa (largo × altura del nombre). F5: copiar a plantas iguales."""
+
+    @classmethod
+    def setUpClass(cls):
+        ruta = TMP / "fase2.dxf"
+        dxf_fase2(ruta)
+        O.crear("Prueba fase2", prefijo="V")
+        cls.ruta = ruta
+        cls.meta = O.agregar_plano("Prueba fase2", "fase2.dxf", ruta.read_bytes())
+
+    def test_verticales(self):
+        lin = [d for d in O.cargar("Prueba fase2")["areas"] if d.get("lineal")]
+        self.assertEqual(len(lin), 2)
+        pretil = next(d for d in lin if abs(d["altura"] - 0.60) < 1e-9)
+        chaflan = next(d for d in lin if abs(d["altura"] - 0.15) < 1e-9)
+        self.assertAlmostEqual(pretil["cantidad"], 10 * 0.60, places=4)
+        self.assertAlmostEqual(chaflan["cantidad"], 16 * 0.15, places=4)
+        self.assertEqual(pretil["area"], 0)
+        self.assertEqual(pretil["estado"], "pendiente")
+        # al exportar, la vertical entra al CSV con su cantidad y al DXF marcado en su capa
+        O.actualizar_area("Prueba fase2", pretil["id"], {"estado": "va", "nombre": "Pretil azotea"})
+        r = O.exportar_todo("Prueba fase2")
+        aprobadas = [d for d in O.cargar("Prueba fase2")["areas"] if d["estado"] in ("va", "por_confirmar")]
+        self.assertEqual(r["filas"], len(aprobadas))
+        csvs = list((O.carpeta("Prueba fase2") / "exportaciones").glob("*.csv"))
+        texto = csvs[0].read_text("utf-8-sig")
+        self.assertIn("Pretil azotea", texto)
+        marcados = list((O.carpeta("Prueba fase2") / "exportaciones").glob("*.dxf"))
+        doc = ezdxf.readfile(marcados[0])
+        self.assertEqual(len(doc.modelspace().query('LWPOLYLINE[layer=="SQ-VERTICAL-060"]')), 1)
+        O.actualizar_area("Prueba fase2", pretil["id"], {"estado": "pendiente"})
+        # el original no se tocó
+        self.assertEqual(self.ruta.read_bytes(), (TMP / "fase2.dxf").read_bytes())
+
+    def test_altura_fuera_de_rango_en_capa(self):
+        self.assertIsNone(lector.VERTICAL.match("SQ-PRETIL-ABC"))
+        self.assertIsNotNone(lector.VERTICAL.match("sq_chaflán_15"))
+
+    def test_copiar_a_plantas(self):
+        a = O.nueva_area("Prueba fase2", self.meta["id"], [[2, 2], [6, 2], [6, 5], [2, 5]], "PLANTA BAJA", "SIS-015")
+        O.actualizar_area("Prueba fase2", a["id"], {"altura": 0.10, "perimetro_muro": 14})
+        r = O.copiar_a_plantas("Prueba fase2", [a["id"]])
+        self.assertEqual(len(r["nuevas"]), 1)
+        c = r["nuevas"][0]
+        self.assertEqual(c["planta"], "NIVEL 2")
+        self.assertEqual(c["estado"], "pendiente")
+        self.assertAlmostEqual(c["area"], 12, places=4)
+        self.assertAlmostEqual(c["cantidad"], 12 + 14 * 0.10, places=4)
+        self.assertEqual(c["pts"][0], [32, 2])
+        # copiar otra vez no duplica
+        self.assertEqual(O.copiar_a_plantas("Prueba fase2", [a["id"]])["nuevas"], [])
+
+
 class Validacion(unittest.TestCase):
     def fila(self, **k):
         base = {c: "" for c in exportar.COLUMNAS}
