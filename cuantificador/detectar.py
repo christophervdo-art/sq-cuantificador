@@ -15,7 +15,7 @@ son los de BSL (provisionales).
 
 ESTADO (10-dic-2026): la detección por textos se midió contra las 133 áreas aprobadas de BSL y solo 3 cuadraron
 (±10 %): las regaderas tienen sardineles y bancas que las parten y las terrazas llegan al borde de losa, no al
-barandal. Queda APAGADA (reglas «detectar_por_texto»: false) hasta tener el criterio de Christopher por zona.
+barandal. No está conectada a la propuesta hasta tener el criterio de Christopher por zona.
 `copiar_a_plantas` sí se usa (botón «Copiar a plantas iguales»): con BSL, 33 de 41 copias cuadran al 1 %.
 """
 from __future__ import annotations

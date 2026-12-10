@@ -20,3 +20,9 @@ nativa con pywebview 6.2.1 (auditoría 🟡 aprobada por Christopher; Edge `--ap
 
 ## Estado anterior (9-dic-2026, v0.1.0, construida en la nube)
 Ver `docs/revisiones/2026-12-09-reporte-nube.md`.
+
+## Estado (10-dic-2026, v0.3.0)
+- F2: verticales por capa. Una línea o polilínea en `SQ-PRETIL-060`, `SQ-CHAFLAN-015`, `SQ-ZOCLO-010`, `SQ-MURO-120` o `SQ-VERTICAL-030` (altura en cm en el nombre) sale como área vertical: largo × altura. En el DXF marcado va a `SQ-VERTICAL-<cm>`.
+- F5: «Copiar a plantas iguales» (ficha y encabezado de planta): busca las mismas esquinas en las otras plantas; las copias quedan pendientes. BSL (polígonos dorados): desde 5-8, 33 de 41 copias exactas al 1 %.
+- Detección automática por textos (`detectar.py`): experimental y desconectada. Contra BSL solo 3 de 133 áreas cuadran (regaderas partidas por sardineles, terrazas hasta el borde de losa). Falta el criterio de Christopher por zona.
+- F3 (importador en la app) ya existe; F4 (subir desde la app) lo reemplaza esta herramienta de escritorio.
