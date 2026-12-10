@@ -40,23 +40,30 @@ def abrir(url: str, perfil: Path) -> subprocess.Popen | None:
 
 
 def nativa(url: str, almacen: Path, icono: Path) -> bool:
-    """Abre la ventana nativa y espera a que se cierre. Regresa False si no se pudo abrir (se usa Edge)."""
+    """Abre la ventana nativa en un proceso aparte y espera a que se cierre.
+
+    Va en otro proceso porque si WebView2 o .NET fallan dentro de Windows (no en Python) el proceso muere sin aviso;
+    así el servidor sigue vivo y, si la ventana nunca llegó a mostrarse, se abre con Edge. Regresa False en ese caso.
+    """
     if os.name != "nt" or os.environ.get("CUANTIFICADOR_SIN_NATIVA") == "1":
         return False
+    import sys
+    import time
+
+    marca = almacen / "mostrada.txt"
+    almacen.mkdir(parents=True, exist_ok=True)
+    marca.unlink(missing_ok=True)
+    exe = sys.executable  # pythonw.exe (sin consola) o python.exe (con consola)
+    t = time.time()
     try:
-        import ctypes
-
-        # Icono y agrupación propios en la barra de tareas (no la de Python).
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Selloquin.CuantificadorSQ")
-        import webview
-
-        almacen.mkdir(parents=True, exist_ok=True)
-        webview.create_window("Cuantificador SQ", url, width=1500, height=950, min_size=(1000, 650), text_select=True)
-        webview.start(gui="edgechromium", debug=False, private_mode=False, storage_path=str(almacen), icon=str(icono))
-        return True
-    except Exception as e:  # noqa: BLE001 (sin WebView2 o sin pywebview: se usa Edge)
-        print(f"Ventana nativa no disponible ({type(e).__name__}: {e}); se abre con Edge.")
+        proc = subprocess.run([exe, "-I", "-m", "cuantificador.nativa", url, str(almacen), str(icono)], check=False)
+    except OSError as e:
+        print(f"Ventana nativa no disponible ({e}); se abre con Edge.")
         return False
+    if marca.exists():
+        return True  # se mostró y la persona la cerró
+    print(f"Ventana nativa no se mostró (código {proc.returncode}, {time.time() - t:.1f} s); se abre con Edge.")
+    return False
 
 
 def aviso(texto: str) -> None:
