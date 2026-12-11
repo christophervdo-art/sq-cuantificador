@@ -325,6 +325,22 @@ def _vista(plano) -> list[float]:
     s = np.frombuffer(bytes(plano.seg), dtype=np.float32).reshape(-1, 2) if len(plano.seg) else None
     if s is None or len(s) < 10:
         return list(plano.caja)
+    # el dibujo principal: el grupo con más puntos, partiendo donde hay un hueco de más de 200 m (Laguna Flats
+    # trae un plano de localización en coordenadas UTM, a 2,000 km del resto, con más del 0.5 % de los puntos)
+    # (Laguna Villas: la topografía UTM tiene más puntos que las plantas): gana el grupo con más títulos de planta
+    try:
+        tit = np.array([(t.x, t.y) for t in lector.titulos_de_planta(plano)], dtype=np.float64).reshape(-1, 2)
+    except Exception:  # noqa: BLE001 (el encuadre nunca impide agregar el plano)
+        tit = np.zeros((0, 2))
+    for _ in range(2):
+        for eje in (0, 1):
+            v = np.sort(s[:, eje])
+            cortes = np.nonzero(np.diff(v) > 200)[0]
+            if len(cortes):
+                bordes = np.concatenate([[0], cortes + 1, [len(v)]])
+                grupos = [(v[bordes[i]], v[bordes[i + 1] - 1], bordes[i + 1] - bordes[i]) for i in range(len(bordes) - 1)]
+                lo, hi, _n = max(grupos, key=lambda g: (int(((tit[:, eje] >= g[0] - 50) & (tit[:, eje] <= g[1] + 50)).sum()), g[2]))
+                s = s[(s[:, eje] >= lo) & (s[:, eje] <= hi)]
     x0, x1 = np.percentile(s[:, 0], [0.5, 99.5]); y0, y1 = np.percentile(s[:, 1], [0.5, 99.5])
     return [round(float(v), 3) for v in (x0, y0, x1, y1)]
 
