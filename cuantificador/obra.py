@@ -44,6 +44,7 @@ def _documentos() -> Path:
 
 
 RAIZ = Path(os.environ.get("CUANTIFICADOR_OBRAS") or _documentos() / "Cuantificador SQ" / "obras")
+CARAS = ("pano", "acabado")  # a qué cara del muro se mide al detectar
 REGLAS_BASE = Path(__file__).resolve().parent.parent / "reglas.json"
 _candado = threading.Lock()
 
@@ -258,6 +259,8 @@ def detectar_en_plano(o: dict, plano, nuevas: list, pid: str) -> int:
         propia = tabla.get(detectar._norm(f["zona"]))
         if propia:  # palabras de la tabla de la obra (Christopher las ajusta), forma de buscar de fábrica
             z["palabras"] = list(dict.fromkeys([*f["palabras"], *[detectar._norm(x) for x in propia.get("palabras", [])]]))
+        # cara a la que se mide (Christopher, 11-dic: ajustable por obra; de fábrica, paño de muro)
+        z["cara"] = (propia or {}).get("cara", "pano")
         zonas.append(z)
     if not zonas:
         return 0
@@ -485,7 +488,11 @@ def guardar_zonas(nombre_obra: str, zonas: list, predeterminar: bool = False) ->
         grupo = z.get("grupo", "base")
         if grupo not in A.GRUPOS:
             raise ValueError(f"Renglón {i} ({nombre}): grupo no válido.")
-        limpias.append({"zona": nombre, "palabras": palabras, "sistema": sis, "altura": alt, "lados": lados, "grupo": grupo})
+        cara = z.get("cara", "pano")
+        if cara not in CARAS:
+            raise ValueError(f"Renglón {i} ({nombre}): «mide a» es paño de muro o acabado.")
+        limpias.append({"zona": nombre, "palabras": palabras, "sistema": sis, "altura": alt, "lados": lados, "cara": cara,
+                        "grupo": grupo})
     o["reglas"]["zonas"] = limpias
     n = 0
     for d in o["areas"]:

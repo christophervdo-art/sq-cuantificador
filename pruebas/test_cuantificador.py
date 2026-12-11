@@ -323,6 +323,12 @@ class Zonas(unittest.TestCase):
             O.guardar_zonas("Prueba zonas", [{"zona": "X", "palabras": ["X"], "altura": 9}])
         with self.assertRaises(ValueError):
             O.guardar_zonas("Prueba zonas", [{"zona": "X", "palabras": ["X"], "sistema": "SIS-999", "altura": 1}])
+        with self.assertRaises(ValueError):  # «mide a»: solo paño de muro o acabado
+            O.guardar_zonas("Prueba zonas", [{"zona": "X", "palabras": ["X"], "altura": 1, "cara": "eje"}])
+        r = O.guardar_zonas("Prueba zonas", [{"zona": "Regadera", "palabras": ["REGADERA"], "altura": 1.8, "cara": "acabado"}])
+        self.assertEqual(r["zonas"][0]["cara"], "acabado")
+        r = O.guardar_zonas("Prueba zonas", [{"zona": "Regadera", "palabras": ["REGADERA"], "altura": 1.8}])
+        self.assertEqual(r["zonas"][0]["cara"], "pano")
 
 
 def dxf_fase2_v2(ruta: Path, dx: float = 100.0) -> None:

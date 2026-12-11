@@ -48,7 +48,7 @@ NO_ES_MURO = re.compile(
 ZONAS_DE_FABRICA = [
     {"zona": "regadera", "palabras": ["REGADERA", "DUCHA", "SHOWER"], "sistema": "SIS-015", "altura": 1.80,
      "grupo": "base", "min": 0.5, "max": 3.5, "cruza": r"sardinel|mobiliario fijo|banca", "auto": True,
-     "pendientes": True},
+     "pendientes": True, "bloques": ["LLUVIA"]},
     {"zona": "terraza", "palabras": ["TERRAZA", "BALCON", "ROOFTOP", "ROOF GARDEN"], "sistema": "SIS-015",
      "altura": 0.10, "grupo": "base", "min": 1.5, "max": 400, "cruza": r"herreria|barandal|jardiner|muro block",
      "celda_max": 3, "hasta_borde": True},
@@ -530,24 +530,28 @@ def _fusionar(a: np.ndarray, muro: np.ndarray, div: np.ndarray, limite: int, r: 
 
 
 def cuarto_en(lineas: Lineas, x: float, y: float, amin: float, amax: float, cruza: str | None = None,
-              celda_max: float = CELDA_MAX, franjas: bool = False) -> tuple[list, float] | None:
+              celda_max: float = CELDA_MAX, franjas: bool = False, a_acabado: bool = False) -> tuple[list, float] | None:
     """Contorno del cuarto alrededor de (x, y) o None. Regresa (puntos, hueco cerrado en m).
     `cruza`: capas que parten el cuarto pero no lo limitan (p. ej. sardinel y banca de una regadera, que se mide
     de muro a muro).
     Regadera (cruza sin franjas), en este orden: sin hojas de cancel y sin cerrar vanos (Laguna Flats: la hoja
     abierta la parte); con hojas sin cerrar vanos; con hojas cerrando vanos (Laguna Villas: el cancel abre a
-    la regadera y sin cerrar se sale). Cerrar «engordando» muros se come esquinas: va al último."""
+    la regadera y sin cerrar se sale). Cerrar «engordando» muros se come esquinas: va al último.
+    `a_acabado`: la cara a la que se mide es la línea del acabado (capa «…ACABAD…») y no el paño del muro;
+    se ajusta por obra (Christopher, 11-dic: Laguna Flats mide a acabado, Ocean Villas II a paño)."""
     if cruza and not franjas:
         for sin_hojas, huecos in ((True, (0.0,)), (False, (0.0,)), (False, (0.2, 0.5, 1.0))):
-            r = _cuarto_en(lineas, x, y, amin, amax, cruza, celda_max, franjas, sin_hojas, huecos)
+            r = _cuarto_en(lineas, x, y, amin, amax, cruza, celda_max, franjas, sin_hojas, huecos, a_acabado)
             if r:
                 return r
         return None
-    return _cuarto_en(lineas, x, y, amin, amax, cruza, celda_max, franjas, bool(cruza), (0.0, 0.2, 0.5, 1.0))
+    return _cuarto_en(lineas, x, y, amin, amax, cruza, celda_max, franjas, bool(cruza), (0.0, 0.2, 0.5, 1.0),
+                      a_acabado)
 
 
 def _cuarto_en(lineas: Lineas, x: float, y: float, amin: float, amax: float, cruza: str | None,
-               celda_max: float, franjas: bool, sin_hojas: bool, huecos: tuple) -> tuple[list, float] | None:
+               celda_max: float, franjas: bool, sin_hojas: bool, huecos: tuple,
+               a_acabado: bool = False) -> tuple[list, float] | None:
     lado = min(max(math.sqrt(amax) * 2.2, 8.0), 90.0)
     x0, y0 = x - lado / 2, y - lado / 2
     W = H = int(lado / RES)
@@ -591,7 +595,8 @@ def _cuarto_en(lineas: Lineas, x: float, y: float, amin: float, amax: float, cru
         mundo = _limpiar(_pegar(mundo, segp, 0.08), 0.03)
         if cruza and len(mundo) >= 3:
             mundo = _empujar(mundo, lineas.acabados(x0, y0, x0 + lado, y0 + lado))
-            mundo = _empujar(mundo, lineas.caras(x0, y0, x0 + lado, y0 + lado), 0.06, -1)
+            if a_acabado:
+                mundo = _empujar(mundo, lineas.caras(x0, y0, x0 + lado, y0 + lado), 0.06, -1)
         if len(mundo) < 3 or not amin <= _area(mundo) <= amax:
             return None
         return [[round(px, 4), round(py, 4)] for px, py in mundo], hueco
@@ -729,7 +734,10 @@ def semillas(plano, zonas: list[dict]) -> list[tuple[str, dict, float, float, st
         if z:
             out.append((tx[:60], z, t.x, t.y, "texto"))
     for nombre, _capa, x, y in plano.bloques:
-        z = zona_de(nombre, zonas)
+        # bloques: además de las palabras, nombres que solo cuentan en bloques (la «lluvia» de la regadera;
+        # en un texto, «lluvia» suele ser bajada pluvial)
+        z = zona_de(nombre, zonas) or next((q for q in zonas if q.get("bloques") and zona_de(nombre, [
+            {"palabras": q["bloques"]}])), None)
         if z:
             out.append((z["zona"].capitalize(), z, x, y, "bloque"))
     if pend:
@@ -769,7 +777,8 @@ def detectar(plano, zonas: list[dict], ocupadas: list[list]) -> tuple[list[dict]
             if any(_dentro(ix, iy, h["pts"]) for h in hechas):
                 mejor = None
                 break
-            r = cuarto_en(lineas, ix, iy, z["min"], z["max"], z.get("cruza"), z.get("celda_max", CELDA_MAX), bool(z.get("hasta_borde")))
+            r = cuarto_en(lineas, ix, iy, z["min"], z["max"], z.get("cruza"), z.get("celda_max", CELDA_MAX), bool(z.get("hasta_borde")),
+                          z.get("cara") == "acabado")
             # gana el que cerró sin tapar vanos; entre iguales, el más grande
             if r and (mejor is None or (r[1], -_area(r[0])) < (mejor[1], -_area(mejor[0]))):
                 mejor = r
