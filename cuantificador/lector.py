@@ -470,13 +470,24 @@ def _sin_cierre(pts: list, cerrada: bool) -> list:
 PALABRAS_PLANTA = re.compile(r"\b(PLANTA|NIVEL|S[OÓ]TANO|MEZZANINE|AZOTEA|CONJUNTO|ROOF|PB)\b", re.I)
 
 
+def _en_el_dibujo(plano: Plano, t: Texto) -> bool:
+    """El texto está sobre el dibujo (la caja de las líneas, con holgura de 1/4 de su lado mayor + 10 m). Marina Towers B trae un texto
+    suelto «REAR DOOR(PB)» de letra gigante a 13 km de las plantas: era el único «título» y tapaba los 24 reales."""
+    c = getattr(plano, "caja", None)
+    if not c or tuple(c) in ((0, 0, 0, 0), (0, 0, 1, 1)) or c[2] <= c[0]:
+        return True  # sin líneas: no hay con qué comparar
+    x0, y0, x1, y1 = c
+    hx = hy = 0.25 * max(x1 - x0, y1 - y0) + 10  # los títulos van al pie o a un lado del dibujo
+    return x0 - hx <= t.x <= x1 + hx and y0 - hy <= t.y <= y1 + hy
+
+
 def titulos_de_planta(plano: Plano) -> list[Texto]:
     """Títulos de planta: los textos con «PLANTA», «NIVEL», «SÓTANO»… del tamaño de letra más grande.
 
     En BSL son 11 títulos de 0.65 m bajo cada planta; las etiquetas de 0.23 m (cortes, cuartos) no cuentan.
     """
     cands = [t for t in plano.textos if t.texto and len(t.texto) <= 60 and PALABRAS_PLANTA.search(t.texto)
-             and not ETIQUETA.match(t.texto)]
+             and not ETIQUETA.match(t.texto) and _en_el_dibujo(plano, t)]
     if not cands:
         return []
     alto = max(round(t.alto, 2) for t in cands)

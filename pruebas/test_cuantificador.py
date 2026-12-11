@@ -561,6 +561,20 @@ class QuitarPlano(unittest.TestCase):
         self.assertEqual(m2["id"], "p1")
 
 
+class TitulosFueraDelDibujo(unittest.TestCase):
+    def test_texto_suelto_lejano_no_tapa_los_titulos(self):
+        """Marina Towers B: «REAR DOOR(PB)» de letra gigante a 13 km tapaba las 25 plantas."""
+        from cuantificador import lector as L
+        p = L.Plano.__new__(L.Plano)
+        p.caja = (0.0, 0.0, 100.0, 40.0)
+        p.seg = b""
+        p.textos = [L.Texto("0", "PLANTA ARQUITECTONICA N01", 10, 5, 1.0),
+                    L.Texto("0", "PLANTA ARQUITECTONICA N02", 50, 5, 1.0),
+                    L.Texto("DIMM", "REAR DOOR(PB)", 15000, 7000, 40.0)]
+        t = [x.texto for x in L.titulos_de_planta(p)]
+        self.assertEqual(t, ["PLANTA ARQUITECTONICA N01", "PLANTA ARQUITECTONICA N02"])
+
+
 class Validacion(unittest.TestCase):
     def fila(self, **k):
         base = {c: "" for c in exportar.COLUMNAS}
