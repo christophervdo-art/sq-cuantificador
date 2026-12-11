@@ -369,7 +369,8 @@ def _regiones_en_columna(plano: Plano, titulos: list[Texto]) -> None:
 
 def niveles_de(titulo: str) -> int:
     """Cuántos niveles representa una planta tipo: «NIVEL 5-8» = 4, «12-16» = 4 (en México no hay nivel 13)."""
-    m = re.search(r"(\d+)\s*[-–a]\s*(\d+)", titulo)
+    # «5-8», «N2-N6» (Laguna Flats), «2 AL 4» y «2 A 5» (Ocean Villas II); antes «N2-N6» contaba 1 nivel
+    m = re.search(r"(\d+)\s*(?:[-–]|\bAL\b|\bA\b|a)\s*(?:N(?:IVEL)?\s*)?(\d+)", titulo, re.I)
     if not m:
         return 1
     a, b = int(m.group(1)), int(m.group(2))

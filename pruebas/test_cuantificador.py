@@ -510,3 +510,26 @@ def tearDownModule():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Volumetria(unittest.TestCase):
+    """Formato de la volumetría de Kirah y niveles de las plantas tipo (11-dic: «N2-N6» contaba 1 nivel)."""
+
+    def test_niveles(self):
+        for t, n in (("PLANTA TIPO N2-N6", 5), ("NIVEL 2 AL 4", 3), ("NIVELES 2 A 5", 4), ("NIVEL 5-8", 4),
+                     ("NIVEL 12-16", 4), ("PLANTA BAJA", 1)):
+            self.assertEqual(lector.niveles_de(t), n, t)
+
+    def test_tipos(self):
+        from cuantificador import exportar as E
+
+        def area(i, nombre, ar, ml, alt=2.3, planta="N2"):
+            return A.Area(id=f"X-{i}", plano="p", planta=planta, nombre=nombre, sistema="S", grupo="base", pts=[],
+                          area=ar, perimetro=0, perimetro_muro=ml, altura=alt, estado="va")
+        ar = [area(1, "Regadera", 1.63, 3.8), area(2, "Regadera", 1.64, 3.82), area(3, "Regadera", 2.05, 3.57),
+              area(4, "Terraza tipo 2", 8, 12, 0.1), area(5, "Terraza 3", 9, 13, 0.1), area(6, "Regadera", 1.63, 3.8, planta="PB")]
+        t = E.tipos_por_planta(ar)
+        self.assertEqual([p for p, _n, _z in t], ["N2", "PB"])
+        zonas = dict(t[0][2])
+        self.assertEqual([len(g) for g in zonas["Regadera"]], [2, 1])
+        self.assertEqual(len(zonas["Terraza"]), 2)

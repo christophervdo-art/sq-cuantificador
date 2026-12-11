@@ -146,18 +146,105 @@ def dxf_marcado(original: str, destino: str, areas: list[Area], plano: str) -> i
     return n
 
 
+def _zona(nombre: str) -> str:
+    """«Terraza tipo 3» → «Terraza»; «Regadera 2» → «Regadera»: el tipo lo numera la volumetría."""
+    n = re.sub(r"\s+(tipo\s*)?\d+\s*$", "", (nombre or "").strip(), flags=re.I)
+    n = re.sub(r"\s+tipo\s*$", "", n, flags=re.I).strip()
+    return (n[:1].upper() + n[1:]) if n else "Sin nombre"
+
+
+def tipos_por_planta(areas: list[Area]) -> list[tuple[str, int, list[tuple[str, list[list[Area]]]]]]:
+    """Volumetría como la de Kirah: por planta y zona, las piezas iguales juntas (área ±2 %, muro ±3 %, misma
+    altura). Regresa [(planta, niveles, [(zona, [[áreas de un tipo], …]), …]), …] en el orden del plano."""
+    plantas: dict[str, dict[str, list[list[Area]]]] = {}
+    niveles: dict[str, int] = {}
+    for a in exportables(areas):
+        zonas = plantas.setdefault(a.planta, {})
+        niveles[a.planta] = max(niveles.get(a.planta, 1), a.piezas)
+        tipos = zonas.setdefault(_zona(a.nombre), [])
+        for t in tipos:
+            r = t[0]
+            if (abs(r.altura - a.altura) < 1e-6 and abs(r.area_neta - a.area_neta) <= 0.02 * max(r.area_neta, 0.01)
+                    and abs(r.perimetro_muro - a.perimetro_muro) <= 0.03 * max(r.perimetro_muro, 0.01)):
+                t.append(a)
+                break
+        else:
+            tipos.append([a])
+    out = []
+    for p, zonas in plantas.items():
+        out.append((p, niveles[p], [(z, sorted(t, key=lambda g: (-len(g), -g[0].area_neta))) for z, t in zonas.items()]))
+    return out
+
+
+def _hoja_volumetria(ws, areas: list[Area], obra: dict, estilos) -> None:
+    from openpyxl.styles import Font
+
+    negr, fondo, linea = estilos
+    ws.append([obra.get("proyecto", "") or obra.get("nombre", "")])
+    ws["A1"].font = Font(bold=True, size=14)
+    ws.append([f"Volumetría · Cuantificador SQ {__version__} · {date.today().isoformat()}"])
+    cab = ["Tipo", "#", "Cantidad", "Área (m²)", "Total m²", "Longitud (ml)", "Total ml", "Altura (m)", "Vertical m²",
+           "Total m²"]
+    totales_planta = []
+    for planta, niv, zonas in tipos_por_planta(areas):
+        ws.append([])
+        ws.append([planta + (f"  (× {niv} niveles)" if niv > 1 else "")])
+        ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
+        ws.append(cab)
+        for c in ws[ws.max_row]:
+            c.font = negr; c.fill = fondo; c.border = linea
+        sub_zonas = []
+        for zona, tipos in zonas:
+            ini = ws.max_row + 1
+            for k, t in enumerate(tipos, start=1):
+                n = len(t)
+                ar = sum(a.area_neta for a in t) / n
+                ml = sum(a.perimetro_muro for a in t) / n
+                r = ws.max_row + 1
+                ws.append([zona if k == 1 else None, k, n, round(ar, 4), f"=C{r}*D{r}", round(ml, 4), f"=C{r}*F{r}",
+                           t[0].altura, f"=G{r}*H{r}", f"=E{r}+I{r}"])
+            fin = ws.max_row
+            r = fin + 1
+            ws.append([f"Total {zona}", None, f"=SUM(C{ini}:C{fin})", None, f"=SUM(E{ini}:E{fin})", None,
+                       f"=SUM(G{ini}:G{fin})", None, f"=SUM(I{ini}:I{fin})", f"=SUM(J{ini}:J{fin})"])
+            for c in ws[r]:
+                c.font = negr
+            sub_zonas.append(r)
+        r = ws.max_row + 1
+        suma = "+".join(f"J{x}" for x in sub_zonas)
+        ws.append([f"Total {planta}" + (f" × {niv}" if niv > 1 else ""), None, None, None, None, None, None, None,
+                   None, f"=({suma})*{niv}"])
+        for c in ws[r]:
+            c.font = negr; c.border = linea
+        totales_planta.append(r)
+    ws.append([])
+    r = ws.max_row + 1
+    ws.append(["Total de la obra", None, None, None, None, None, None, None, None,
+                "=" + ("+".join(f"J{x}" for x in totales_planta) or "0")])
+    ws.cell(r, 1).font = Font(bold=True, size=12); ws.cell(r, 10).font = Font(bold=True, size=12)
+    for fila in ws.iter_rows(min_row=3):
+        for c in fila[3:]:
+            c.number_format = "#,##0.00"
+        fila[1].number_format = "0"; fila[2].number_format = "0"
+    for col, ancho in zip("ABCDEFGHIJ", (30, 5, 10, 11, 11, 13, 11, 11, 12, 12)):
+        ws.column_dimensions[col].width = ancho
+
+
 def excel(destino: str, areas: list[Area], obra: dict) -> None:
-    """Excel sobrio (sin comentarios ni notas): Resumen por sistema y grupo, y Cantidades."""
+    """Excel sobrio (sin comentarios ni notas): Volumetría (formato de Kirah), Resumen por sistema y grupo, y
+    Cantidades área por área."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
     wb = Workbook()
-    res = wb.active
-    res.title = "Resumen"
+    vol = wb.active
+    vol.title = "Volumetría"
+    res = wb.create_sheet("Resumen")
     can = wb.create_sheet("Cantidades")
     negr = Font(bold=True)
     fondo = PatternFill("solid", fgColor="E8EEF0")
     linea = Border(bottom=Side(style="thin", color="BBBBBB"))
+    _hoja_volumetria(vol, areas, obra, (negr, fondo, linea))
     cab = ["ID", "Nivel", "Área", "Sistema", "Grupo", "Área m²", "Descuento m²", "Perímetro con muro m", "Altura m", "Niveles", "Cantidad m²", "Origen"]
     can.append(cab)
     for c in can[1]:
