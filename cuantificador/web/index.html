@@ -60,6 +60,8 @@ details#secObra>summary b{color:var(--ink)}
 .flota{position:absolute;background:var(--panel);border:1px solid var(--rule);border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.08)}
 #ficha{right:12px;top:12px;width:min(340px,42%);padding:12px;max-height:calc(100% - 24px);overflow:auto;display:none}
 #ficha h3{margin:0 0 2px;font-size:16px}
+#ficha .fam{margin:8px 0 4px;padding:8px;border:1px solid #f3c3df;border-radius:8px;background:#fdf4f9;font-size:13px}
+#ficha .fam small{color:var(--mut)}#ficha .fam button{min-height:28px;padding:0 10px}
 #ficha .cant{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;margin:6px 0 2px}
 #ficha .calc{color:var(--mut);font-size:12px}
 #ficha label{display:block;font-size:12px;color:var(--mut);margin-top:8px}
@@ -401,6 +403,26 @@ function seleccionar(id, centrar) {
   dibujar();
   const el = $('lista').querySelector(`[data-id="${CSS.escape(id)}"]`); el && el.scrollIntoView({ block: 'nearest' });
 }
+// Familias: piezas iguales de la misma zona en toda la obra (área ±2 %, perímetro ±3 %, misma altura), como los
+// tipos de la hoja «Volumetría». Christopher (11-dic): marcar de un clic, p. ej., todas las regaderas de 2 muros.
+const zonaDe = (n) => (String(n || '').trim().replace(/\s+(tipo\s*)?\d+\s*$/i, '').replace(/\s+tipo\s*$/i, '') || 'Sin nombre').toLowerCase();
+function familia(a) {
+  if (!a || a.lineal) return [];
+  const z = zonaDe(a.nombre);
+  return obra.areas.filter((b) => !b.lineal && zonaDe(b.nombre) === z && Math.abs(b.altura - a.altura) < 1e-6
+    && Math.abs(b.area - a.area) <= 0.02 * Math.max(a.area, 0.01) && Math.abs(b.perimetro - a.perimetro) <= 0.03 * Math.max(a.perimetro, 0.01));
+}
+async function aFamilia(a, cambios, que) {
+  const xs = familia(a), hechos = [];
+  aviso(`Aplicando a ${xs.length} piezas…`, 20000);
+  for (const b of xs) {
+    const prev = 'lados' in cambios ? { perimetro_muro: b.perimetro_muro } : Object.fromEntries(Object.keys(cambios).map((k) => [k, JSON.parse(JSON.stringify(b[k] ?? ''))]));
+    if (await cambiar(b.id, cambios, { registrar: false, callado: true })) hechos.push({ id: b.id, prev });
+  }
+  if (hechos.length) deshacer.push(hechos);
+  pintarFiltros(); pintarLista(); pintarTotales(); pintarFicha(); dibujar();
+  aviso(`${que}: ${hechos.length} de ${xs.length} piezas de la familia. Ctrl+Z deshace.`, 5000);
+}
 function pintarFicha() {
   const a = areaSel(), f = $('ficha');
   if (!a) { f.style.display = 'none'; return; }
@@ -408,12 +430,17 @@ function pintarFicha() {
   const opciones = ['', ...Object.keys(sis)].map((k) => `<option value="${esc(k)}" ${a.sistema === k ? 'selected' : ''}>${k ? esc(k + ' · ' + sis[k].nombre) : '— sin sistema —'}</option>`).join('');
   const dif = difiere(a), lejos = dif && Math.abs(a.cantidad / Math.max(a.piezas, 1) - a.cantidad_plano) > 0.2 * a.cantidad_plano;
   const d2 = (v) => Number(v || 0).toFixed(2);
+  const fam = familia(a);
   f.style.display = 'block';
   f.innerHTML = `<h3>${esc(a.id)}</h3><div class="calc">${esc(a.origen)}</div>
     <div class="cant">${fmt(a.cantidad)} m²</div>
     ${a.lineal ? `<div class="calc">Vertical: ${fmt(a.perimetro_muro)} m de largo × ${fmt(a.altura)} m de altura${a.piezas > 1 ? ' × ' + a.piezas + ' niveles' : ''}</div>` : `<div class="calc">(${fmt(a.area)} m²${a.descuento ? ' − ' + fmt(a.descuento) + ' m² de áreas interiores' : ''} + ${fmt(a.perimetro_muro)} m × ${fmt(a.altura)} m)${a.piezas > 1 ? ' × ' + a.piezas + ' niveles' : ''}</div>`}
     ${a.cantidad_plano != null ? `<div class="calc" ${dif ? `style="color:${lejos ? 'var(--no)' : 'var(--conf)'};font-weight:600"` : ''}>Etiqueta en el plano: ${fmt(a.cantidad_plano)} m² por nivel${dif ? ` (difiere ${fmt(a.cantidad / Math.max(a.piezas, 1) - a.cantidad_plano)} m²${lejos ? ', más de 20 %' : ''})` : ''}</div>` : ''}
     <div class="est"><button class="va" data-e="va" aria-pressed="${a.estado === 'va'}">Va</button><button class="no" data-e="no_va" aria-pressed="${a.estado === 'no_va'}">No va</button><button class="cf" data-e="por_confirmar" aria-pressed="${a.estado === 'por_confirmar'}">Por confirmar</button></div>
+    ${fam.length > 1 ? `<div class="fam" role="group" aria-label="Familia"><b>Familia: ${fam.length} piezas iguales</b> <small>(${esc(zonaDe(a.nombre))} de ${fmt(a.area)} m², en ${new Set(fam.map((b) => b.planta)).size} planta${new Set(fam.map((b) => b.planta)).size > 1 ? 's' : ''}; en rosa en el plano)</small>
+      <div class="fila" style="gap:6px;flex-wrap:wrap;margin-top:6px"><button data-f="va">Va a las ${fam.length}</button><button data-f="no_va">No va</button><button data-f="por_confirmar">Por confirmar</button>
+      <span class="lados" style="margin:0"><span>Muros</span>${[4, 3, 2].map((n) => `<button type="button" data-flados="${n}">${n}</button>`).join('')}</span>
+      <button data-fnota>Copiar esta nota</button><button data-fcopia title="Altura, sistema y grupo de esta pieza a toda la familia">Copiar altura y sistema</button></div></div>` : ''}
     <label>Nombre del área (lo lee la app; máx. 60)<input data-k="nombre" maxlength="60" value="${esc(a.nombre)}" placeholder="p. ej. Terraza depto A"></label>
     <label>Nivel / planta<input data-k="planta" maxlength="60" value="${esc(a.planta)}"></label>
     <label>Sistema<select data-k="sistema">${opciones}</select></label>
@@ -428,6 +455,10 @@ function pintarFicha() {
   if ($('btnBorrar')) $('btnBorrar').onclick = () => borrarArea(a.id);
   for (const b of f.querySelectorAll('.est button')) b.onclick = () => cambiar(a.id, { estado: a.estado === b.dataset.e ? 'pendiente' : b.dataset.e });
   for (const b of f.querySelectorAll('[data-lados]')) b.onclick = () => cambiar(a.id, { lados: Number(b.dataset.lados) });
+  for (const b of f.querySelectorAll('[data-f]')) b.onclick = () => aFamilia(a, { estado: b.dataset.f }, b.textContent);
+  for (const b of f.querySelectorAll('[data-flados]')) b.onclick = () => aFamilia(a, { lados: Number(b.dataset.flados) }, `Muros ${b.dataset.flados}`);
+  const fn = f.querySelector('[data-fnota]'); if (fn) fn.onclick = () => aFamilia(a, { nota: a.nota || '' }, 'Nota copiada');
+  const fc = f.querySelector('[data-fcopia]'); if (fc) fc.onclick = () => aFamilia(a, { altura: a.altura, sistema: a.sistema, grupo: a.grupo }, 'Altura y sistema copiados');
   for (const i of f.querySelectorAll('[data-k]')) i.onchange = () => cambiar(a.id, { [i.dataset.k]: i.type === 'number' ? Number(i.value) : i.value });
 }
 // El servidor manda las cifras de todas las áreas: mover un contorno puede cambiar el descuento de la que lo contiene.
@@ -560,12 +591,14 @@ function dibujar(completo) {
   // Áreas
   const planosVis = new Set(obra.planos.filter((p) => visibles[p.id]).map((p) => p.archivo));
   const colorSis = (s) => (obra.reglas.sistemas || {})[s]?.color || '#888';
+  const famSel = new Set(familia(areaSel()).map((b) => b.id));
   for (const a of obra.areas) {
     if (!planosVis.has(a.plano) || a.estado === 'no_va' && a.id !== sel) continue;
     ctx.beginPath(); a.pts.forEach(([x, y], i) => { const [px, py] = aPantalla(x, y); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }); if (!a.lineal) ctx.closePath();
     const c = a.estado === 'no_va' ? '#8a96a1' : a.estado === 'por_confirmar' || a.grupo === 'por_confirmar' ? '#c46a00' : colorSis(a.sistema);
     if (!a.lineal) { ctx.globalAlpha = a.estado === 'pendiente' ? 0.12 : 0.28; ctx.fillStyle = c; ctx.fill(); }
-    ctx.globalAlpha = 1; ctx.lineWidth = a.lineal ? (a.id === sel ? 4 : 3) : a.id === sel ? 2.5 : 1; ctx.strokeStyle = a.id === sel ? '#e0007a' : c;
+    ctx.globalAlpha = 1; const enFam = famSel.has(a.id) && a.id !== sel;
+    ctx.lineWidth = a.lineal ? (a.id === sel ? 4 : 3) : a.id === sel ? 2.5 : enFam ? 2 : 1; ctx.strokeStyle = a.id === sel ? '#e0007a' : enFam ? '#e879b9' : c;
     ctx.setLineDash(a.estado === 'pendiente' || a.estado === 'no_va' ? [4, 3] : []); ctx.stroke(); ctx.setLineDash([]);
     if (view.k > 4) { const [cx, cy] = aPantalla(a.pts.reduce((s, p) => s + p[0], 0) / a.pts.length, a.pts.reduce((s, p) => s + p[1], 0) / a.pts.length); ctx.fillStyle = '#15191d'; ctx.font = '11px Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(a.id, cx, cy); }
   }
