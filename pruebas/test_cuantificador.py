@@ -416,6 +416,29 @@ class Deteccion(unittest.TestCase):
         self.assertEqual(O.detectar_en_plano(o, plano, [], "p1"), 0)
 
 
+class CaraInterior(unittest.TestCase):
+    """Christopher (11-dic): la regadera cerrada en la proyección del muro llega a la primera cara desde adentro y
+    sigue el quiebre de la columna en escalón."""
+
+    def test_escalon_y_cara(self):
+        import numpy as np
+        from cuantificador import detectar as D
+        rect = [(0, 0), (1.5, 0), (1.5, 1.2), (0, 1.2)]  # lados desde esquinas de muro, 3 cm afuera del acabado
+        caras = np.array([
+            [0.03, 0.03, 1.47, 0.03],      # acabado abajo
+            [1.47, 0.03, 1.47, 0.70],      # acabado derecha junto a la columna
+            [1.47, 0.70, 1.70, 0.70],      # cara de la columna
+            [1.70, 0.70, 1.70, 1.20],      # acabado derecha arriba (más afuera: la columna ya no está)
+            [0.03, 0.03, 0.03, 1.20],      # acabado izquierda
+        ])
+        r = D._escalonar(rect, caras)
+        esperado = 1.44 * 1.17 + 0.23 * 0.50  # rectángulo al acabado + el escalón arriba de la columna
+        self.assertAlmostEqual(D._area(r), esperado, delta=0.02)
+        self.assertEqual(len(r), 6)
+        # el lado del cancel (arriba, sin muro) se queda donde estaba
+        self.assertAlmostEqual(max(y for _, y in r), 1.2, places=3)
+
+
 class Versiones(unittest.TestCase):
     """Comparar versiones: lo igual conserva su revisión e ID; lo que cambió vuelve a pendiente; lo nuevo se marca."""
 

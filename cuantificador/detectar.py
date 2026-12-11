@@ -345,10 +345,12 @@ def _pegar(pts, seg: np.ndarray, tol: float):
     return out
 
 
-def _empujar(pts, seg: np.ndarray, maximo: float = 0.05, hacia: int = 1) -> list:
+def _empujar(pts, seg: np.ndarray, maximo: float = 0.05, hacia: int = 1, al_ultimo: bool = False) -> list:
     """Si el arquitecto dibujó la impermeabilización (capa «IMPER…») pegada al muro, detrás del azulejo y el
     aplanado, cada lado se recorre hacia afuera hasta esa línea. Nunca más de `maximo`.
-    Con `hacia=-1` se recorre hacia adentro (la cara del acabado, capa «…ACABADO…», como mide Kirah)."""
+    Con `hacia=-1` se recorre hacia adentro (la cara del acabado, capa «…ACABADO…», como mide Kirah).
+    Con `al_ultimo`, hasta la última línea dentro de `maximo` (la cara interior de un muro dibujado con varias).
+    Con `hacia=0`, a la línea más cercana de cualquier lado."""
     n = len(pts)
     if n < 3 or not len(seg):
         return pts
@@ -365,13 +367,17 @@ def _empujar(pts, seg: np.ndarray, maximo: float = 0.05, hacia: int = 1) -> list
         if le < 1e-6:
             lineas.append((p0, e)); continue
         t = e / le
-        normal = np.array([t[1], -t[0]]) * signo * hacia  # hacia afuera (o adentro)
+        normal = np.array([t[1], -t[0]]) * signo * (hacia or 1)  # hacia afuera (o adentro)
         paralela = np.abs(u[:, 0] * t[1] - u[:, 1] * t[0]) < 0.035
         dist = (a - p0) @ normal
         s0 = (a - p0) @ t; s1 = s0 + (d @ t)
         traslape = np.minimum(np.maximum(s0, s1), le) - np.maximum(np.minimum(s0, s1), 0)
-        cand = np.sort(dist[paralela & (traslape >= 0.5 * le) & (dist > 0.002) & (dist <= maximo)])
-        off = float(cand[0]) if len(cand) else 0.0
+        if hacia == 0:  # a la línea más cercana, de cualquier lado
+            cand = dist[paralela & (traslape >= 0.5 * le) & (np.abs(dist) <= maximo)]
+            off = float(cand[np.argmin(np.abs(cand))]) if len(cand) else 0.0
+        else:
+            cand = np.sort(dist[paralela & (traslape >= 0.5 * le) & (dist > 0.002) & (dist <= maximo)])
+            off = float(cand[-1] if al_ultimo else cand[0]) if len(cand) else 0.0
         lineas.append((p0 + normal * off, t))
     out = []
     for i in range(n):
@@ -785,7 +791,9 @@ def detectar(plano, zonas: list[dict], ocupadas: list[list]) -> tuple[list[dict]
         if abanicos and z.get("pendientes") and len(abanicos) >= 3:
             mejor = _con_pendientes(mejor, abanicos, lineas, x, y, de, z)
         if mejor and z.get("pendientes"):
-            mejor = (_cerrar_en_jamba(mejor[0], lineas, x, y), mejor[1])
+            rect = _cerrar_en_jamba(mejor[0], lineas, x, y)
+            if rect is not mejor[0]:  # se cerró en la proyección del muro: los lados vienen de esquinas de muro
+                mejor = (_a_la_cara(rect, lineas, z.get("cara") == "acabado"), mejor[1])
         if mejor and any(_dentro(*_centro(mejor[0]), h["pts"]) for h in hechas):
             mejor = None
         if mejor:
@@ -868,10 +876,12 @@ def _mascara_poligono(pts, x0: float, y0: float, W: int, H: int) -> np.ndarray:
     return m
 
 
-def sin_estructura(pts: list, lineas: "Lineas") -> list:
+def sin_estructura(pts: list, lineas: "Lineas", regex: str = ESTRUCTURA) -> list:
     """Christopher (11-dic, terrazas de Laguna Flats): el muro o la columna de estructura no es parte del área.
     Se quita del polígono lo que queda entre las líneas de muro/columna (todo lo que no tiene al menos 25 cm
-    libres de ancho); si no cambia más de 1 % o se parte en pedazos parecidos, se deja como estaba."""
+    libres de ancho); si no cambia más de 1 % o se parte en pedazos parecidos, se deja como estaba.
+    También en regaderas (11-dic): el área llega al paño INTERIOR del muro (o al acabado, si la obra mide a
+    acabado) y no entra a la columna de la esquina."""
     if len(pts) < 3:
         return pts
     xs = [q[0] for q in pts]; ys = [q[1] for q in pts]
@@ -880,7 +890,7 @@ def sin_estructura(pts: list, lineas: "Lineas") -> list:
     if W * H > 9_000_000:
         return pts
     poli = _mascara_poligono(pts, x0, y0, W, H)
-    muro = _rasterizar(lineas.divisores(ESTRUCTURA, x0, y0, x0 + W * RES, y0 + H * RES), x0, y0, W, H)
+    muro = _rasterizar(lineas.divisores(regex, x0, y0, x0 + W * RES, y0 + H * RES), x0, y0, W, H)
     if not (muro & poli).any():
         return pts
     libre = poli & ~muro
@@ -903,12 +913,97 @@ def sin_estructura(pts: list, lineas: "Lineas") -> list:
     lejos = max(range(len(cont)), key=lambda i: (cont[i][0] - cont[0][0]) ** 2 + (cont[i][1] - cont[0][1]) ** 2)
     simple = _rdp(cont[: lejos + 1], 1.5)[:-1] + _rdp(cont[lejos:] + [cont[0]], 1.5)[:-1]
     mundo = [(x0 + (px + 0.5) * RES, y0 + (py + 0.5) * RES) for px, py in simple]
-    seg = np.concatenate([lineas.divisores(ESTRUCTURA, x0, y0, x0 + W * RES, y0 + H * RES),
+    seg = np.concatenate([lineas.divisores(regex, x0, y0, x0 + W * RES, y0 + H * RES),
                           np.array([[*pts[i], *pts[(i + 1) % len(pts)]] for i in range(len(pts))])])
     mundo = _limpiar(_pegar(mundo, seg, 0.06), 0.03)
     if len(mundo) < 3:
         return pts
     return [(round(x, 4), round(y, 4)) for x, y in mundo]
+
+
+def _a_la_cara(pts: list, lineas: "Lineas", a_acabado: bool) -> list:
+    """Christopher (11-dic, Laguna Flats): la regadera llega al paño INTERIOR del muro y no entra a la columna.
+    1) se quita lo que cae entre caras de muro o columna (la columna de la esquina);
+    2) cada lado se lleva, por tramos, a la primera cara desde adentro (de 6 cm adentro a 30 cm afuera): la cara
+       interior del muro o su acabado, o solo la línea del acabado si la obra mide a acabado. Si el muro hace un quiebre (columna,
+       ducto), el lado lo sigue en escalón. Los tramos sin muro (cancel, vano) se quedan donde están."""
+    r = sin_estructura(pts, lineas, ESTRUCTURA + "|acabad")
+    xs = [q[0] for q in r]; ys = [q[1] for q in r]
+    caja = (min(xs) - .5, min(ys) - .5, max(xs) + .5, max(ys) + .5)
+    # la primera cara desde adentro, como el relleno del cuarto (que se detiene en la primera línea)
+    caras = lineas.caras(*caja) if a_acabado else lineas.divisores(ESTRUCTURA + "|acabad", *caja)
+    q = _escalonar(r, caras)
+    if len(q) < 3 or not 0.85 * _area(r) <= _area(q) <= 1.2 * _area(r):
+        return r
+    return [(round(x, 4), round(y, 4)) for x, y in q]
+
+
+def _escalonar(pts: list, seg: np.ndarray, adentro: float = 0.06, afuera: float = 0.30, paso: float = 0.05,
+               minimo: float = 0.12, salto: float = 0.035) -> list:
+    n = len(pts)
+    if n < 3 or not len(seg):
+        return pts
+    sa = sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n))
+    signo = 1 if sa > 0 else -1
+    a = seg[:, :2].astype(float); d = seg[:, 2:].astype(float) - a
+    L = np.hypot(d[:, 0], d[:, 1]); ok = L > 1e-6
+    a, d, L = a[ok], d[ok], L[ok]
+    u = d / L[:, None]
+    tramos = []  # por lado: [(s0, s1, desplazamiento)], con su punto de inicio, dirección y normal hacia afuera
+    for i in range(n):
+        p0 = np.array(pts[i], float); p1 = np.array(pts[(i + 1) % n], float)
+        e = p1 - p0; le = float(np.hypot(*e))
+        if le < 1e-6:
+            continue
+        t = e / le; nf = np.array([t[1], -t[0]]) * signo
+        par = np.abs(u[:, 0] * t[1] - u[:, 1] * t[0]) < 0.035
+        dist = (a - p0) @ nf
+        s0 = (a - p0) @ t; s1 = s0 + d @ t
+        lo, hi = np.minimum(s0, s1), np.maximum(s0, s1)
+        m = par & (dist >= -adentro) & (dist <= afuera)
+        k = max(2, int(le / paso))
+        offs = []
+        for j in range(k):
+            sc = (j + 0.5) * le / k
+            c = m & (lo <= sc) & (hi >= sc)
+            offs.append(float(dist[c].min()) if c.any() else None)
+        # tramos con el mismo desplazamiento (± salto)
+        runs = []
+        for j, o in enumerate(offs):
+            if runs and abs((o or 0.0) - (runs[-1][2] or 0.0)) <= 0.005:
+                runs[-1][1] = j + 1
+            else:
+                runs.append([j, j + 1, o])
+        # tramos parecidos (± salto) o cortos: se unen al vecino más largo, que conserva su cara
+        cambio = True
+        while cambio and len(runs) > 1:
+            cambio = False
+            for j, rr in enumerate(runs):
+                pegado = [runs[x] for x in (j - 1, j + 1) if 0 <= x < len(runs)
+                          and abs((runs[x][2] or 0.0) - (rr[2] or 0.0)) <= salto and runs[x][1] - runs[x][0] >= rr[1] - rr[0]]
+                if pegado or (rr[1] - rr[0]) * le / k < minimo:
+                    v = [runs[x] for x in (j - 1, j + 1) if 0 <= x < len(runs)]
+                    w = max(pegado or v, key=lambda q: q[1] - q[0])
+                    w[0], w[1] = min(w[0], rr[0]), max(w[1], rr[1])
+                    runs.pop(j); cambio = True
+                    break
+        tramos.append((p0, t, nf, [(r0 * le / k, r1 * le / k, o or 0.0) for r0, r1, o in runs]))
+    if len(tramos) < 3:
+        return pts
+    out = []
+    for i, (p0, t, nf, rs) in enumerate(tramos):
+        pp, tp, nfp, rsp = tramos[i - 1]
+        # esquina: el último tramo del lado anterior con el primero de este
+        qa = pp + nfp * rsp[-1][2]; qb = p0 + nf * rs[0][2]
+        den = tp[0] * t[1] - tp[1] * t[0]
+        if abs(den) < 1e-9:
+            out.append(tuple(qb))
+        else:
+            kk = ((qb[0] - qa[0]) * t[1] - (qb[1] - qa[1]) * t[0]) / den
+            out.append(tuple(qa + tp * kk))
+        for (a0, a1, oa), (b0, b1, ob) in zip(rs, rs[1:]):  # escalón
+            out.append(tuple(p0 + t * a1 + nf * oa)); out.append(tuple(p0 + t * a1 + nf * ob))
+    return [(float(x), float(y)) for x, y in out]
 
 
 def _centro(pts) -> tuple[float, float]:
