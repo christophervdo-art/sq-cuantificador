@@ -248,10 +248,20 @@ $('archivos').onchange = async (e) => {
     if (!/\.dxf$/i.test(f.name)) { aviso(`${f.name} no es DXF. Guárdalo como DXF en AutoCAD.`); continue; }
     $('carga').textContent = `Leyendo ${f.name} (${fmt(f.size / 1048576, 1)} MB)…`;
     $('vacio').hidden = false; $('cv').style.visibility = 'hidden';
-    $('vacioTxt').innerHTML = `Leyendo <b>${esc(f.name)}</b> (${fmt(f.size / 1048576, 1)} MB)…<br><small>Un plano grande tarda de 15 a 40 segundos.</small><div class="carga"><i></i></div>`;
+    $('vacioTxt').innerHTML = `Leyendo <b>${esc(f.name)}</b> (${fmt(f.size / 1048576, 1)} MB)…<br><small>Enviando el plano: 0 %</small><div class="carga"><i></i></div>`;
     const t = performance.now();
     try {
-      const m = await api(`obras/${encodeURIComponent(obra.nombre)}/planos?nombre=${encodeURIComponent(f.name)}`, { method: 'POST', body: await f.arrayBuffer() });
+      // por partes de 8 MB: de un solo envío la ventana se atora con planos de 100+ MB
+      const PARTE = 8 * 1048576, total = Math.max(1, Math.ceil(f.size / PARTE));
+      let m;
+      for (let i = 0; i < total; i++) {
+        const pct = Math.round((i / total) * 100);
+        $('carga').textContent = `Enviando ${f.name}: ${pct} %`;
+        const nota = $('vacioTxt').querySelector('small');
+        if (nota) nota.textContent = i === total - 1 ? 'Enviado. Leyendo el plano: uno grande tarda de 1 a 3 minutos.' : `Enviando el plano: ${pct} %`;
+        if (i === total - 1) $('carga').textContent = `Leyendo ${f.name}…`;
+        m = await api(`obras/${encodeURIComponent(obra.nombre)}/partes?nombre=${encodeURIComponent(f.name)}&parte=${i}&total=${total}`, { method: 'POST', body: f.slice(i * PARTE, (i + 1) * PARTE) });
+      }
       nuevos.push(m.id);
       aviso(`${f.name}: ${fmt(m.entidades, 0)} entidades, ${m.areas_propuestas} áreas propuestas en ${fmt((performance.now() - t) / 1000, 1)} s.`, 6000);
     } catch (err) { aviso(`${f.name}: ${err.message}`, 8000); }

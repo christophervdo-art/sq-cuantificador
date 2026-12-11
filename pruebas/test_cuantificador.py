@@ -107,6 +107,26 @@ class Juguete(unittest.TestCase):
 class FlujoObra(unittest.TestCase):
     """Obra completa: crear, cargar plano, marcar, trazar, exportar; el original nunca cambia."""
 
+    def test_plano_por_partes(self):
+        """La ventana manda el plano en partes (de un solo envío se atoraba con 128 MB): mismo resultado."""
+        ruta = TMP / "partes.dxf"
+        dxf_juguete(ruta)
+        datos = ruta.read_bytes()
+        O.crear("Prueba partes", prefijo="P")
+        n = 3
+        tam = -(-len(datos) // n)
+        for i in range(n - 1):
+            self.assertEqual(O.recibir_parte("Prueba partes", "partes.dxf", i, n, datos[i * tam:(i + 1) * tam])["parte"], i)
+        meta = O.recibir_parte("Prueba partes", "partes.dxf", n - 1, n, datos[(n - 1) * tam:])
+        self.assertEqual(meta["areas_propuestas"], 4)
+        copia = O.carpeta("Prueba partes") / "planos" / "partes.dxf"
+        self.assertEqual(copia.read_bytes(), datos)
+        self.assertFalse((O.carpeta("Prueba partes") / "planos" / "partes.dxf.parcial").exists())
+        with self.assertRaises(ValueError):  # ya está en la obra
+            O.recibir_parte("Prueba partes", "partes.dxf", 0, 1, datos)
+        with self.assertRaises(ValueError):
+            O.recibir_parte("Prueba partes", "otro.dxf", 5, 2, b"x")
+
     def test_flujo(self):
         ruta = TMP / "flujo.dxf"
         dxf_juguete(ruta)

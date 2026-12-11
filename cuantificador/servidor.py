@@ -111,6 +111,10 @@ class Manejador(BaseHTTPRequestHandler):
             if len(partes) == 4 and partes[:2] == ["api", "obras"] and partes[3] == "planos":
                 datos = self._cuerpo(MAX_DXF)
                 return self._json(O.agregar_plano(partes[2], q.get("nombre", ["plano.dxf"])[0], datos))
+            if len(partes) == 4 and partes[:2] == ["api", "obras"] and partes[3] == "partes":
+                datos = self._cuerpo(O.PARTE_MAX)
+                return self._json(O.recibir_parte(partes[2], q.get("nombre", ["plano.dxf"])[0],
+                                                  int(q.get("parte", ["-1"])[0]), int(q.get("total", ["0"])[0]), datos))
             if len(partes) == 4 and partes[:2] == ["api", "obras"] and partes[3] == "areas":
                 d = json.loads(self._cuerpo())
                 return self._json(O.nueva_area(partes[2], d["plano"], d["pts"], d.get("planta", ""), d.get("sistema", "")))

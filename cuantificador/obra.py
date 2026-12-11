@@ -199,16 +199,41 @@ def _rehacer_descuentos(o: dict) -> None:
         d["descuento"], d["area_neta"], d["cantidad"] = a.descuento, a.area_neta, a.cantidad
 
 
-def agregar_plano(nombre_obra: str, nombre_archivo: str, datos: bytes) -> dict:
-    o = cargar(nombre_obra)
-    c = carpeta(nombre_obra)
+PARTE_MAX = 16 * 1024 * 1024  # la ventana manda el plano por partes: de un solo envío se atora con 100+ MB
+
+
+def _nombre_dxf(o: dict, nombre_archivo: str) -> str:
     base = Path(nombre_archivo).name
     if not base.lower().endswith(".dxf"):
         raise ValueError("Solo se aceptan planos DXF (guárdalo como DXF en AutoCAD).")
     if any(p["archivo"] == base for p in o["planos"]):
         raise ValueError("Ese plano ya está en la obra.")
+    return base
+
+
+def recibir_parte(nombre_obra: str, nombre_archivo: str, parte: int, total: int, datos: bytes) -> dict:
+    """Parte `parte` (0…total-1) del plano. Al llegar la última, se agrega el plano a la obra."""
+    o = cargar(nombre_obra)
+    base = _nombre_dxf(o, nombre_archivo)
+    if not (0 <= parte < total <= 64) or len(datos) > PARTE_MAX:
+        raise ValueError("Parte del plano no válida.")
+    parcial = carpeta(nombre_obra) / "planos" / (base + ".parcial")
+    with open(parcial, "wb" if parte == 0 else "ab") as f:
+        f.write(datos)
+    if parte < total - 1:
+        return {"parte": parte, "total": total}
+    return agregar_plano(nombre_obra, base, None, parcial)
+
+
+def agregar_plano(nombre_obra: str, nombre_archivo: str, datos: bytes | None, parcial: Path | None = None) -> dict:
+    o = cargar(nombre_obra)
+    c = carpeta(nombre_obra)
+    base = _nombre_dxf(o, nombre_archivo)
     destino = c / "planos" / base
-    destino.write_bytes(datos)
+    if parcial is not None:
+        parcial.replace(destino)
+    else:
+        destino.write_bytes(datos)
     t = time.time()
     try:
         plano = lector.leer(str(destino), base)
@@ -233,7 +258,7 @@ def agregar_plano(nombre_obra: str, nombre_archivo: str, datos: bytes) -> dict:
         o["areas"].append(a.a_dict())
     o["siguiente"] = _siguiente(o)
     detectadas = detectar_en_plano(o, plano, nuevas, pid)
-    meta = {"id": pid, "archivo": base, "mb": round(len(datos) / 1048576, 2), "entidades": plano.entidades,
+    meta = {"id": pid, "archivo": base, "mb": round(destino.stat().st_size / 1048576, 2), "entidades": plano.entidades,
             "capas": plano.capas[:400], "caja": plano.caja, "vista": _vista(plano), "segmentos": len(plano.seg) // 4,
             "titulos": [{"texto": t.texto, "x": t.x, "y": t.y, "niveles": lector.niveles_de(t.texto)} for t in lector.titulos_de_planta(plano)],
             "areas_propuestas": len(nuevas) + detectadas, "detectadas": detectadas, "segundos": round(seg_t, 1), "version_dxf": plano.version, "unidades": plano.unidades}
