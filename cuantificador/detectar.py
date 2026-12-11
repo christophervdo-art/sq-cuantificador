@@ -784,6 +784,8 @@ def detectar(plano, zonas: list[dict], ocupadas: list[list]) -> tuple[list[dict]
                 mejor = r
         if abanicos and z.get("pendientes") and len(abanicos) >= 3:
             mejor = _con_pendientes(mejor, abanicos, lineas, x, y, de, z)
+        if mejor and z.get("pendientes"):
+            mejor = (_cerrar_en_jamba(mejor[0], lineas, x, y), mejor[1])
         if mejor and any(_dentro(*_centro(mejor[0]), h["pts"]) for h in hechas):
             mejor = None
         if mejor:
@@ -791,6 +793,57 @@ def detectar(plano, zonas: list[dict], ocupadas: list[list]) -> tuple[list[dict]
         elif de == "texto":
             sin_cerrar.append({"texto": texto, "x": round(x, 3), "y": round(y, 3)})
     return hechas, sin_cerrar, lineas
+
+
+def _cerrar_en_jamba(pts: list, lineas: "Lineas", cx: float, cy: float) -> list:
+    """Christopher (11-dic, Laguna Flats): la regadera no cierra en la puerta o el cancel sino en la proyección
+    del muro. Si el contorno corre sobre hojas de puerta/cancel (≥ 15 cm), la regadera es el rectángulo a escuadra
+    que forman los lados que sí son muro, prolongados a través del vano."""
+    if len(pts) < 3 or getattr(lineas, "hoja", None) is None or not lineas.hoja.any():
+        return pts
+    xs = [q[0] for q in pts]; ys = [q[1] for q in pts]
+    m = lineas.hoja & (np.maximum(lineas.s[:, 0], lineas.s[:, 2]) >= min(xs) - .1) & \
+        (np.minimum(lineas.s[:, 0], lineas.s[:, 2]) <= max(xs) + .1) & \
+        (np.maximum(lineas.s[:, 1], lineas.s[:, 3]) >= min(ys) - .1) & (np.minimum(lineas.s[:, 1], lineas.s[:, 3]) <= max(ys) + .1)
+    hojas = lineas.s[m]
+    if not len(hojas):
+        return pts
+
+    def sobre_hoja(a, b) -> float:
+        """Largo del lado a–b que corre pegado (≤ 6 cm) a una hoja."""
+        L = math.dist(a, b)
+        if L < 1e-6:
+            return 0.0
+        k = max(2, int(L / 0.05))
+        pa, pb = hojas[:, :2], hojas[:, 2:]
+        dd = pb - pa; l2 = np.maximum((dd ** 2).sum(1), 1e-12)
+        n = 0
+        for i in range(k + 1):
+            q = np.array([a[0] + (b[0] - a[0]) * i / k, a[1] + (b[1] - a[1]) * i / k])
+            t = np.clip(((q - pa) * dd).sum(1) / l2, 0, 1)
+            if np.min(np.hypot(*(pa + t[:, None] * dd - q).T)) <= 0.06:
+                n += 1
+        return L * n / (k + 1)
+
+    def largo_hoja(poly) -> float:
+        return sum(sobre_hoja(poly[i], poly[(i + 1) % len(poly)]) for i in range(len(poly)))
+
+    flags = [sobre_hoja(pts[i], pts[(i + 1) % len(pts)]) > 0.5 * math.dist(pts[i], pts[(i + 1) % len(pts)])
+             for i in range(len(pts))]
+    total = largo_hoja(pts)
+    if total < 0.15:
+        return pts
+    n = len(pts)
+    # la regadera es el rectángulo a escuadra que forman sus muros: cada muro se prolonga a través del vano
+    muro = [pts[k] for k in range(n) if not flags[k]] + [pts[(k + 1) % n] for k in range(n) if not flags[k]]
+    if len(muro) < 3:
+        return pts
+    th = _direccion(lineas.en_caja(min(xs) - 1, min(ys) - 1, max(xs) + 1, max(ys) + 1))
+    rect = _rect_alineado(muro, th)
+    a0, ar = _area(pts), _area(rect)
+    if not 0.6 * a0 <= ar <= 1.6 * a0 or not _dentro(cx, cy, rect):
+        return pts
+    return [(round(x, 4), round(y, 4)) for x, y in rect]
 
 
 def _centro(pts) -> tuple[float, float]:
