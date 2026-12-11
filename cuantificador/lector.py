@@ -69,6 +69,8 @@ class Plano:
     seg_capa: array = field(default_factory=lambda: array("H"), repr=False)
     capas_seg: list[str] = field(default_factory=list, repr=False)
     bloques: list[tuple[str, str, float, float]] = field(default_factory=list, repr=False)
+    # Textos que viven dentro de bloques (p. ej. «REGADERA» dentro del bloque de un departamento), en coordenadas del plano.
+    textos_anidados: list[Texto] = field(default_factory=list, repr=False)
     # Líneas de verticales (abiertas o cerradas) en capas SQ-PRETIL-060…: (capa, color, puntos, cerrada)
     verticales: list[tuple[str, int, list, bool]] = field(default_factory=list, repr=False)
     caja: tuple[float, float, float, float] = (0, 0, 0, 0)
@@ -124,7 +126,7 @@ def leer(ruta: str, nombre: str | None = None, max_segmentos: int = 8_000_000) -
                     if len(pts) >= 4:
                         poligonos.append(Poligono(capa, e.dxf.color, pts[:-1], t))
             elif t == "INSERT":
-                bloques.append((e.dxf.name, capa, e.dxf.insert.x, e.dxf.insert.y))
+                pass  # las inserciones (también las de adentro de otros bloques) se juntan en _segmentos
             elif t in ("TEXT", "MTEXT"):
                 ins = e.dxf.insert
                 alto = e.dxf.char_height if t == "MTEXT" else e.dxf.height
@@ -132,7 +134,8 @@ def leer(ruta: str, nombre: str | None = None, max_segmentos: int = 8_000_000) -
         except Exception:  # una entidad rara no debe tumbar la lectura
             continue
 
-    seg, seg_capa, indice, (x0, y0, x1, y1) = _segmentos(doc, msp, max_segmentos)
+    seg, seg_capa, indice, (x0, y0, x1, y1), anidados, txt_anidados = _segmentos(doc, msp, max_segmentos)
+    bloques.extend(anidados)
     return Plano(
         nombre=nombre or ruta.replace("\\", "/").split("/")[-1],
         version=doc.dxfversion,
@@ -145,6 +148,7 @@ def leer(ruta: str, nombre: str | None = None, max_segmentos: int = 8_000_000) -
         seg_capa=seg_capa,
         capas_seg=list(indice),
         bloques=bloques,
+        textos_anidados=txt_anidados,
         verticales=verticales,
         caja=(x0, y0, x1, y1) if x0 != math.inf else (0, 0, 1, 1),
     )
@@ -182,41 +186,83 @@ def _segmentos(doc, msp, max_segmentos: int):
     import numpy as np
 
     cache: dict[str, tuple] = {}
+    MAX_ANIDADOS = 400_000  # tope de inserciones y textos anidados (solo sirven de semilla a la detección)
 
-    def bloque(nombre: str, pila: tuple = ()):  # (xy N×4 en coordenadas del bloque, capas con "0" = hereda)
+    def bloque(nombre: str, pila: tuple = ()):  # (xy N×4, capas con "0" = hereda, inserciones y textos anidados)
         if nombre in cache:
             return cache[nombre]
         if nombre in pila or len(pila) > 30:
-            return np.zeros((0, 4)), []
+            return np.zeros((0, 4)), [], [], []
         blk = doc.blocks.get(nombre)
         if blk is None:
-            cache[nombre] = (np.zeros((0, 4)), [])
+            cache[nombre] = (np.zeros((0, 4)), [], [], [])
             return cache[nombre]
-        partes, capas = contenido(blk, pila + (nombre,))
-        cache[nombre] = (partes, capas)
+        cache[nombre] = contenido(blk, pila + (nombre,))
         return cache[nombre]
+
+    def _lugar(h, bxy):
+        """Dónde está el bloque: su punto de inserción, salvo que el punto base quede lejos del dibujo del bloque
+        (pasa: coladeras de Kirah con el punto base a metros) y entonces el centro de su dibujo."""
+        ins = h.dxf.insert
+        if not len(bxy):
+            return ins.x, ins.y
+        bx0 = min(bxy[:, 0].min(), bxy[:, 2].min()); bx1 = max(bxy[:, 0].max(), bxy[:, 2].max())
+        by0 = min(bxy[:, 1].min(), bxy[:, 3].min()); by1 = max(bxy[:, 1].max(), bxy[:, 3].max())
+        try:
+            bp = doc.blocks.get(h.dxf.name).block.dxf.base_point
+            px, py = bp.x, bp.y
+        except Exception:
+            px = py = 0.0
+        if bx0 - 0.5 <= px <= bx1 + 0.5 and by0 - 0.5 <= py <= by1 + 0.5:
+            return ins.x, ins.y
+        return _pt(h.matrix44(), (bx0 + bx1) / 2, (by0 + by1) / 2)
+
+    def _pt(m, x, y):
+        v = m.transform((x, y, 0))
+        return v.x, v.y
 
     def contenido(entidades, pila):
         simples = [e for e in entidades if e.dxftype() not in NO_DIBUJAR and e.dxftype() != "INSERT"]
         xy, capas = _prims(disassemble.recursive_decompose(simples))  # MLINE, cotas y directrices se descomponen
         trozos = [np.array(xy, dtype=np.float64).reshape(-1, 4)]
+        subs: list = []   # (nombre, capa, x, y) de las inserciones de adentro, en coordenadas de este bloque
+        txts: list = []   # Texto de adentro, en coordenadas de este bloque
+        dentro = bool(pila)
         for e in entidades:
-            if e.dxftype() != "INSERT":
+            t = e.dxftype()
+            if dentro and t in ("TEXT", "MTEXT") and len(txts) < MAX_ANIDADOS:
+                try:
+                    ins = e.dxf.insert
+                    alto = e.dxf.char_height if t == "MTEXT" else e.dxf.height
+                    txts.append(Texto(e.dxf.layer, _texto_plano(e), ins.x, ins.y, float(alto or 0)))
+                except Exception:
+                    pass
+                continue
+            if t != "INSERT":
                 continue
             try:
                 hijos = list(e.multi_insert()) if e.mcount > 1 else [e]
                 for h in hijos:
-                    bxy, bcapas = bloque(h.dxf.name, pila)
+                    bxy, bcapas, bsubs, btxts = bloque(h.dxf.name, pila)
+                    capa = h.dxf.layer
+                    m = None
+                    if len(subs) < MAX_ANIDADOS:
+                        subs.append((h.dxf.name, capa, *_lugar(h, bxy)))
+                    if bsubs or btxts:
+                        m = h.matrix44()
+                        for n, c, x, y in bsubs[: MAX_ANIDADOS - len(subs)]:
+                            subs.append((n, capa if c == "0" else c, *_pt(m, x, y)))
+                        for tx in btxts[: MAX_ANIDADOS - len(txts)]:
+                            txts.append(Texto(capa if tx.capa == "0" else tx.capa, tx.texto, *_pt(m, tx.x, tx.y), tx.alto))
                     if not len(bxy):
                         continue
-                    trozos.append(_transformar(bxy, h.matrix44()))
-                    capa = h.dxf.layer
+                    trozos.append(_transformar(bxy, m or h.matrix44()))
                     capas.extend(capa if c == "0" else c for c in bcapas)
             except Exception:  # una inserción rara no debe tumbar la lectura
                 continue
-        return np.concatenate(trozos) if len(trozos) > 1 else trozos[0], capas
+        return np.concatenate(trozos) if len(trozos) > 1 else trozos[0], capas, subs, txts
 
-    xy, capas = contenido(list(msp), ())
+    xy, capas, anidados, txt_anidados = contenido(list(msp), ())
     xy = xy[:max_segmentos]
     capas = capas[:max_segmentos]
     indice: dict[str, int] = {}
@@ -231,7 +277,7 @@ def _segmentos(doc, msp, max_segmentos: int):
                 float(max(xy[:, 0].max(), xy[:, 2].max())), float(max(xy[:, 1].max(), xy[:, 3].max())))
     else:
         caja = (math.inf, math.inf, -math.inf, -math.inf)
-    return seg, seg_capa, indice, caja
+    return seg, seg_capa, indice, caja, anidados, txt_anidados
 
 
 PALABRAS_PLANTA = re.compile(r"\b(PLANTA|NIVEL|S[OÓ]TANO|MEZZANINE|AZOTEA|CONJUNTO|ROOF|PB)\b", re.I)
@@ -253,7 +299,72 @@ def titulos_de_planta(plano: Plano) -> list[Texto]:
         if round(t.alto, 2) >= alto * 0.9 and clave not in vistos:
             vistos.add(clave)
             salida.append(Texto(t.capa, " ".join(t.texto.split()), t.x, t.y, t.alto))
+    _regiones_en_columna(plano, salida)
     return salida
+
+
+def _regiones_en_columna(plano: Plano, titulos: list[Texto]) -> None:
+    """Plantas una debajo de otra (Kirah: título arriba a la izquierda de cada lámina): a cada título le pone
+    `region` = (x0, y0, x1, y1) de su planta. Lo que queda fuera de toda región (p. ej. las plantas de cada torre
+    dibujadas aparte, que repiten la planta general) no es de ninguna planta. Plantas en fila (BSL): sin cambio."""
+    import numpy as np
+
+    if len(titulos) < 2:
+        return
+    xs = [t.x for t in titulos]; ys = sorted(t.y for t in titulos)
+    if max(xs) - min(xs) >= max(ys) - min(ys):
+        return
+    paso = float(np.median(np.diff(ys)))
+    if paso <= 0 or not len(plano.seg):
+        return
+    s = np.frombuffer(bytes(plano.seg), dtype=np.float32).reshape(-1, 4)
+    mx = (s[:, 0] + s[:, 2]) / 2; my = (s[:, 1] + s[:, 3]) / 2
+    cx = float(np.median(xs))
+    franja = (mx > cx - 0.1 * paso) & (mx < cx + paso)
+    # título arriba de su planta ⇒ hay dibujo bajo el título más bajo y nada sobre el más alto (y al revés)
+    abajo = int(((my < ys[0]) & (my > ys[0] - paso) & franja).sum())
+    arriba = int(((my > ys[-1]) & (my < ys[-1] + paso) & franja).sum())
+    for t in titulos:
+        y0, y1 = (t.y - paso, t.y + 0.05 * paso) if abajo >= arriba else (t.y - 0.05 * paso, t.y + paso)
+        dentro = (my >= y0) & (my <= y1)
+        # la planta sigue a los lados del título hasta un hueco sin líneas de 10 % del paso: así entran los
+        # edificios iguales dibujados en la misma fila (Laguna Villas 1, 2 y 3) y no los dibujos aparte
+        # (plantas por torre de Laguna Flats, a 32 m)
+        # cada línea cubre de su x menor a su x mayor (en cajones de 1 % del paso)
+        sd = s[dentro]
+        a0 = np.floor((np.minimum(sd[:, 0], sd[:, 2]) - t.x) / (0.01 * paso)).astype(np.int64)
+        a1 = np.floor((np.maximum(sd[:, 0], sd[:, 2]) - t.x) / (0.01 * paso)).astype(np.int64)
+        a0 = np.clip(a0, -400, 400); a1 = np.clip(a1, -400, 400)
+        cub = np.zeros(802, np.int64)
+        np.add.at(cub, a0 + 400, 1); np.add.at(cub, a1 + 401, -1)
+        cub = np.cumsum(cub)[:801]
+        b = sorted((np.nonzero(cub >= 5)[0] - 400).tolist())  # una línea suelta no une dos dibujos
+        # grupos de dibujo separados por huecos de más de 5 % del paso
+        grupos: list[list[int]] = []
+        for v in b:
+            if grupos and v - grupos[-1][1] <= 5:
+                grupos[-1][1] = v
+            else:
+                grupos.append([v, v])
+        rot = [(q.x - t.x) / (0.01 * paso) for q in plano.textos if q is not t and q.texto and len(q.texto) <= 60
+               and PALABRAS_PLANTA.search(q.texto) and y0 <= q.y <= y1 and q.alto >= 0.25 * t.alto]
+
+        def con_titulo(g):  # el dibujo trae su propio título («PLANTA BAJA - TORRE 1»): es un dibujo aparte
+            return any(g[0] - 2 <= r <= g[1] + 2 for r in rot)
+
+        k = next((i for i, g in enumerate(grupos) if g[0] - 5 <= 0 <= g[1] + 5 or g[0] >= 0), None)
+        if k is None:
+            t.region = (t.x - 0.1 * paso, y0, t.x + paso, y1)
+            continue
+        i0 = i1 = k
+        # a los lados, los edificios iguales de la misma fila (Laguna Villas 1, 2 y 3), sin título propio y a
+        # menos de 30 % del paso
+        while i1 + 1 < len(grupos) and grupos[i1 + 1][0] - grupos[i1][1] <= 30 and not con_titulo(grupos[i1 + 1]):
+            i1 += 1
+        while i0 - 1 >= 0 and grupos[i0][0] - grupos[i0 - 1][1] <= 30 and not con_titulo(grupos[i0 - 1]):
+            i0 -= 1
+        ini, fin = min(grupos[i0][0], -10), grupos[i1][1]
+        t.region = (t.x + ini * 0.01 * paso, y0, t.x + (fin + 1) * 0.01 * paso, y1)
 
 
 def niveles_de(titulo: str) -> int:

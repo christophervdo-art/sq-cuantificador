@@ -272,6 +272,8 @@ def detectar_en_plano(o: dict, plano, nuevas: list, pid: str) -> int:
     for h in hechas:
         pts = [[round(x, 4), round(y, 4)] for x, y in h["pts"]]
         cx, cy = sum(q[0] for q in pts) / len(pts), sum(q[1] for q in pts) / len(pts)
+        if not A.en_alguna_planta(cx, cy, titulos):  # dibujo aparte que repite una planta: no se cuenta dos veces
+            continue
         planta = A._planta_de(cx, cy, titulos)
         a = A.Area(id=f"{o['prefijo']}-{_siguiente(o):03d}", plano=plano.nombre, planta=planta,
                    nombre=h["zona"]["zona"].capitalize(), piezas=lector.niveles_de(planta), sistema="", grupo="base",

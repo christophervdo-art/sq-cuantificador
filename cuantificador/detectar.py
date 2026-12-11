@@ -35,6 +35,8 @@ RES = 0.025  # m por pixel
 # Capas que forman cuartos (lista blanca); si un plano no tiene ninguna, se usa la lista negra de abajo.
 ES_MURO = re.compile(r"muro|wall|sardinel|ventan|vidrio|cancel|herrer|barandal|puert|door|escal|pretil|fachada|borde|"
                      r"pilar|columna arq|celos|jardiner|alberc|cistern", re.I)
+# Capas de puertas y canceles abatibles (la hoja dibujada abierta no limita el cuarto).
+HOJA = re.compile(r"cancel|puert|door", re.I)
 # Capas que no forman cuartos (muebles, anotaciones, estructura, simbología).
 NO_ES_MURO = re.compile(
     r"mobil|mueble|^a-mue|auto|eje|cota|text|txt|simbolog|proyecc|defpoints|arbol|lumin|piso|nivel|detalle|nota|hatch|"
@@ -45,7 +47,8 @@ NO_ES_MURO = re.compile(
 
 ZONAS_DE_FABRICA = [
     {"zona": "regadera", "palabras": ["REGADERA", "DUCHA", "SHOWER"], "sistema": "SIS-015", "altura": 1.80,
-     "grupo": "base", "min": 0.5, "max": 3.5, "cruza": r"sardinel|mobiliario fijo|banca", "auto": True},
+     "grupo": "base", "min": 0.5, "max": 3.5, "cruza": r"sardinel|mobiliario fijo|banca", "auto": True,
+     "pendientes": True},
     {"zona": "terraza", "palabras": ["TERRAZA", "BALCON", "ROOFTOP", "ROOF GARDEN"], "sistema": "SIS-015",
      "altura": 0.10, "grupo": "base", "min": 1.5, "max": 400, "cruza": r"herreria|barandal|jardiner|muro block",
      "celda_max": 3, "hasta_borde": True},
@@ -93,6 +96,9 @@ class Lineas:
         muro = np.array(blancas or [True], dtype=bool)
         keep = muro[np.minimum(capa, len(muro) - 1)] if len(capa) == len(s) else np.ones(len(s), bool)
         self._armar(s[keep])
+        # hojas de puerta y de cancel (abatibles): dibujadas en diagonal parten la regadera; ver _sin_hojas
+        hojas = np.array([bool(HOJA.search(c)) for c in plano.capas_seg] or [False], dtype=bool)
+        self.hoja = hojas[np.minimum(capa, len(hojas) - 1)][keep] if len(capa) == len(s) else np.zeros(len(self.s), bool)
         # todas las líneas con su capa, para los divisores que una zona puede cruzar (sardinel, banca…)
         self._todas = s
         self._capa = capa if len(capa) == len(s) else np.zeros(len(s), np.uint16)
@@ -108,11 +114,13 @@ class Lineas:
         self.claves = np.unique(q[:, 0] * 10_000_000 + q[:, 1])
         self.ext = e
 
-    def en_caja(self, x0, y0, x1, y1, sin: str | None = None):
+    def en_caja(self, x0, y0, x1, y1, sin: str | None = None, sin_hojas: bool = False):
         m = (self.xmax >= x0) & (self.xmin <= x1) & (self.ymax >= y0) & (self.ymin <= y1)
         if sin and self._todas is not None:  # sin las capas divisoras (se rasterizan aparte)
             nombres = np.array([bool(re.search(sin, c, re.I)) for c in self._nombres])
             m &= ~self._es_div(sin, nombres)[0]
+        if sin_hojas and getattr(self, "hoja", None) is not None and self.hoja.any():
+            m &= ~_hojas_en_diagonal(self.s, self.hoja, m)
         return self.s[m]
 
     def _es_div(self, regex: str, nombres=None):
@@ -140,6 +148,18 @@ class Lineas:
             (np.maximum(d[:, 1], d[:, 3]) >= y0) & (np.minimum(d[:, 1], d[:, 3]) <= y1)
         return d[m]
 
+    def caras(self, x0, y0, x1, y1) -> np.ndarray:
+        """Líneas de acabado (capa con «ACABAD»): la cara terminada del muro, adentro del muro."""
+        if self._todas is None:
+            return np.zeros((0, 4))
+        if "_caras" not in self._div_cache:
+            si = np.array(["ACABAD" in c.upper() for c in self._nombres])
+            self._div_cache["_caras"] = self._todas[si[np.minimum(self._capa, len(si) - 1)]]
+        d = self._div_cache["_caras"]
+        m = (np.maximum(d[:, 0], d[:, 2]) >= x0) & (np.minimum(d[:, 0], d[:, 2]) <= x1) & \
+            (np.maximum(d[:, 1], d[:, 3]) >= y0) & (np.minimum(d[:, 1], d[:, 3]) <= y1)
+        return d[m]
+
     def divisores(self, regex: str, x0, y0, x1, y1):
         if self._todas is None:
             return np.zeros((0, 4))
@@ -154,6 +174,35 @@ class Lineas:
         i = np.searchsorted(self.claves, k)
         i = np.minimum(i, len(self.claves) - 1)
         return bool(np.any(self.claves[i] == k))
+
+
+def _hojas_en_diagonal(s: np.ndarray, hoja: np.ndarray, m: np.ndarray) -> np.ndarray:
+    """Líneas de puerta o cancel que no van a escuadra con los muros de la ventana (la hoja abierta en diagonal y
+    el arco de giro): no limitan el cuarto. Los muros y el cancel fijo sí van a escuadra."""
+    fuera = np.zeros(len(s), bool)
+    idx = np.nonzero(m & hoja)[0]
+    base = np.nonzero(m & ~hoja)[0]
+    if not len(idx) or not len(base):
+        return fuera
+    d = s[base]
+    largo = np.hypot(d[:, 2] - d[:, 0], d[:, 3] - d[:, 1])
+    ang = np.mod(np.arctan2(d[:, 3] - d[:, 1], d[:, 2] - d[:, 0]), np.pi / 2)
+    # dirección dominante (módulo 90°) pesada por largo, con promedio circular
+    th = np.arctan2((largo * np.sin(4 * ang)).sum(), (largo * np.cos(4 * ang)).sum()) / 4
+    h = s[idx]
+    a = np.mod(np.arctan2(h[:, 3] - h[:, 1], h[:, 2] - h[:, 0]) - th, np.pi / 2)
+    desv = np.minimum(a, np.pi / 2 - a)
+    fuera[idx[desv > math.radians(5)]] = True
+    return fuera
+
+
+def _direccion(seg: np.ndarray) -> float:
+    """Dirección dominante de los muros (módulo 90°), pesada por largo."""
+    if not len(seg):
+        return 0.0
+    largo = np.hypot(seg[:, 2] - seg[:, 0], seg[:, 3] - seg[:, 1])
+    ang = np.mod(np.arctan2(seg[:, 3] - seg[:, 1], seg[:, 2] - seg[:, 0]), np.pi / 2)
+    return float(np.arctan2((largo * np.sin(4 * ang)).sum(), (largo * np.cos(4 * ang)).sum()) / 4)
 
 
 def _rasterizar(seg: np.ndarray, x0: float, y0: float, W: int, H: int) -> np.ndarray:
@@ -296,9 +345,10 @@ def _pegar(pts, seg: np.ndarray, tol: float):
     return out
 
 
-def _empujar(pts, seg: np.ndarray, maximo: float = 0.05) -> list:
+def _empujar(pts, seg: np.ndarray, maximo: float = 0.05, hacia: int = 1) -> list:
     """Si el arquitecto dibujó la impermeabilización (capa «IMPER…») pegada al muro, detrás del azulejo y el
-    aplanado, cada lado se recorre hacia afuera hasta esa línea. Nunca más de `maximo`."""
+    aplanado, cada lado se recorre hacia afuera hasta esa línea. Nunca más de `maximo`.
+    Con `hacia=-1` se recorre hacia adentro (la cara del acabado, capa «…ACABADO…», como mide Kirah)."""
     n = len(pts)
     if n < 3 or not len(seg):
         return pts
@@ -315,7 +365,7 @@ def _empujar(pts, seg: np.ndarray, maximo: float = 0.05) -> list:
         if le < 1e-6:
             lineas.append((p0, e)); continue
         t = e / le
-        normal = np.array([t[1], -t[0]]) * signo  # hacia afuera
+        normal = np.array([t[1], -t[0]]) * signo * hacia  # hacia afuera (o adentro)
         paralela = np.abs(u[:, 0] * t[1] - u[:, 1] * t[0]) < 0.035
         dist = (a - p0) @ normal
         s0 = (a - p0) @ t; s1 = s0 + (d @ t)
@@ -483,17 +533,31 @@ def cuarto_en(lineas: Lineas, x: float, y: float, amin: float, amax: float, cruz
               celda_max: float = CELDA_MAX, franjas: bool = False) -> tuple[list, float] | None:
     """Contorno del cuarto alrededor de (x, y) o None. Regresa (puntos, hueco cerrado en m).
     `cruza`: capas que parten el cuarto pero no lo limitan (p. ej. sardinel y banca de una regadera, que se mide
-    de muro a muro)."""
+    de muro a muro).
+    Regadera (cruza sin franjas), en este orden: sin hojas de cancel y sin cerrar vanos (Laguna Flats: la hoja
+    abierta la parte); con hojas sin cerrar vanos; con hojas cerrando vanos (Laguna Villas: el cancel abre a
+    la regadera y sin cerrar se sale). Cerrar «engordando» muros se come esquinas: va al último."""
+    if cruza and not franjas:
+        for sin_hojas, huecos in ((True, (0.0,)), (False, (0.0,)), (False, (0.2, 0.5, 1.0))):
+            r = _cuarto_en(lineas, x, y, amin, amax, cruza, celda_max, franjas, sin_hojas, huecos)
+            if r:
+                return r
+        return None
+    return _cuarto_en(lineas, x, y, amin, amax, cruza, celda_max, franjas, bool(cruza), (0.0, 0.2, 0.5, 1.0))
+
+
+def _cuarto_en(lineas: Lineas, x: float, y: float, amin: float, amax: float, cruza: str | None,
+               celda_max: float, franjas: bool, sin_hojas: bool, huecos: tuple) -> tuple[list, float] | None:
     lado = min(max(math.sqrt(amax) * 2.2, 8.0), 90.0)
     x0, y0 = x - lado / 2, y - lado / 2
     W = H = int(lado / RES)
-    seg = lineas.en_caja(x0, y0, x0 + lado, y0 + lado, sin=cruza)
+    seg = lineas.en_caja(x0, y0, x0 + lado, y0 + lado, sin=cruza, sin_hojas=sin_hojas)
     muro = _rasterizar(seg, x0, y0, W, H)
     div = _rasterizar(lineas.divisores(cruza, x0, y0, x0 + lado, y0 + lado), x0, y0, W, H) if cruza else np.zeros_like(muro)
     todo = muro | div
     sx, sy = int((x - x0) / RES), int((y - y0) / RES)
     limite = int(amax / RES / RES * 1.05)
-    for hueco in (0.0, 0.2, 0.5, 1.0):
+    for hueco in huecos:
         r = int(round(hueco / 2 / RES))
         bloqueo = _dilatar(todo, r)
         libre = ~bloqueo
@@ -527,16 +591,137 @@ def cuarto_en(lineas: Lineas, x: float, y: float, amin: float, amax: float, cruz
         mundo = _limpiar(_pegar(mundo, segp, 0.08), 0.03)
         if cruza and len(mundo) >= 3:
             mundo = _empujar(mundo, lineas.acabados(x0, y0, x0 + lado, y0 + lado))
+            mundo = _empujar(mundo, lineas.caras(x0, y0, x0 + lado, y0 + lado), 0.06, -1)
         if len(mundo) < 3 or not amin <= _area(mundo) <= amax:
             return None
         return [[round(px, 4), round(py, 4)] for px, py in mundo], hueco
     return None
 
 
+COLADERA = re.compile(r"colader|drain|desag", re.I)
+
+
+def pendientes(plano) -> list:
+    """Abanicos de pendiente del plano (se calculan una vez por plano)."""
+    c = getattr(plano, "_pendientes", None)
+    if c is None:
+        c = _pendientes(plano)
+        try:
+            plano._pendientes = c
+        except Exception:
+            pass
+    return c
+
+
+def _pendientes(plano) -> list[tuple[float, float, float, float]]:
+    """Líneas de pendiente de las regaderas: 3 o más líneas (de 0.3 a 3.5 m, en capas que no son muro) que salen
+    del mismo punto junto a una coladera, hacia las esquinas. Regresa (x, y) del centro de cada abanico y (x, y)
+    del punto de donde salen. Si el arquitecto las dibuja, cada regadera tiene las suyas."""
+    if not len(plano.seg) or not len(plano.seg_capa):
+        return []
+    s = np.frombuffer(bytes(plano.seg), dtype=np.float32).reshape(-1, 4).astype(np.float64)
+    capa = np.frombuffer(bytes(plano.seg_capa), dtype=np.uint16)
+    if len(capa) != len(s):
+        return []
+    cols = np.array([(x, y) for n, _c, x, y in plano.bloques if COLADERA.search(n)], dtype=np.float64).reshape(-1, 2)
+    if not len(cols):
+        return []
+    no_muro = np.array([not (ES_MURO.search(c) and not NO_ES_MURO.search(c)) and not HOJA.search(c)
+                        for c in plano.capas_seg] or [False])
+    sel = no_muro[np.minimum(capa, len(no_muro) - 1)]
+    f = s[sel]; fc = capa[sel].astype(np.int64)
+    largo = np.hypot(f[:, 2] - f[:, 0], f[:, 3] - f[:, 1])
+    ok = (largo > 0.3) & (largo < 3.5)
+    f = f[ok]; fc = fc[ok]
+    if not len(f):
+        return []
+    e = np.round(np.concatenate([f[:, :2], f[:, 2:]]) / 0.01).astype(np.int64)
+    clave = e[:, 0] * 100_000_000 + e[:, 1]
+    u, inv, n = np.unique(clave, return_inverse=True, return_counts=True)
+    nf = len(f)
+    # pares de extremos unidos por una línea del mismo grupo (para descartar cajas con «X», p. ej. cubos de instalaciones)
+    unidos = set(zip(fc.tolist(), clave[:nf].tolist(), clave[nf:].tolist()))
+    # muros cercanos, para saber qué línea va en diagonal
+    es_muro = np.array([bool(ES_MURO.search(c)) and not NO_ES_MURO.search(c) for c in plano.capas_seg] or [False])
+    w = s[es_muro[np.minimum(capa, len(es_muro) - 1)]]
+    w = w[np.hypot(w[:, 2] - w[:, 0], w[:, 3] - w[:, 1]) > 0.3]
+    wx = (w[:, 0] + w[:, 2]) / 2; wy = (w[:, 1] + w[:, 3]) / 2
+    salida = []
+    # solo los puntos a menos de 0.6 m de una coladera (rejilla de 1 m para no comparar todos contra todos)
+    rej: dict = {}
+    for i, (x, y) in enumerate(cols):
+        rej.setdefault((int(math.floor(x)), int(math.floor(y))), []).append(i)
+    cand = np.nonzero(n >= 2)[0]
+    orden = np.argsort(inv, kind="stable")
+    ini = np.searchsorted(inv[orden], np.arange(len(u)))
+    ou = e[orden[ini[cand]]] * 0.01
+    cerca_col = []
+    for k, (x, y) in zip(cand, ou):
+        gx, gy = int(math.floor(x)), int(math.floor(y))
+        ii = [i for dx in (-1, 0, 1) for dy in (-1, 0, 1) for i in rej.get((gx + dx, gy + dy), ())]
+        if ii and np.min(np.hypot(cols[ii, 0] - x, cols[ii, 1] - y)) <= 0.6:
+            cerca_col.append(k)
+    # muros por celda de 5 m
+    celda: dict = {}
+    for i, (x, y) in enumerate(zip(wx, wy)):
+        celda.setdefault((int(x // 5), int(y // 5)), []).append(i)
+    for k in cerca_col:
+        idx = orden[ini[k]:ini[k] + n[k]]
+        o = e[idx[0]] * 0.01
+        capas_k = [int(fc[i % nf]) for i in idx]
+        comun = max(set(capas_k), key=capas_k.count)
+        if capas_k.count(comun) < 2:
+            continue  # las pendientes van en una misma capa
+        idx = np.array([i for i, c in zip(idx, capas_k) if c == comun])
+        otros = np.array([f[i, 2:] if i < nf else f[i - nf, :2] for i in idx])
+        cx5, cy5 = int(o[0] // 5), int(o[1] // 5)
+        jj = [j for dx in (-1, 0, 1) for dy in (-1, 0, 1) for j in celda.get((cx5 + dx, cy5 + dy), ())]
+        ww = w[jj] if jj else w[:0]
+        cerca = (np.abs((ww[:, 0] + ww[:, 2]) / 2 - o[0]) < 2.5) & (np.abs((ww[:, 1] + ww[:, 3]) / 2 - o[1]) < 2.5)
+        th = _direccion(ww[cerca])
+        ang = np.mod(np.arctan2(otros[:, 1] - o[1], otros[:, 0] - o[0]) - th, np.pi / 2)
+        diagonales = int((np.minimum(ang, np.pi / 2 - ang) > math.radians(10)).sum())
+        casco = _casco([tuple(q) for q in otros] + [tuple(o)])
+        if len(idx) >= 3:  # coladera en una esquina: abanico a las otras esquinas (Laguna Flats)
+            lejos = [(int(fc[i % nf]), int(clave[i + nf]) if i < nf else int(clave[i - nf])) for i in idx]
+            if any((ca, a, b) in unidos or (ca, b, a) in unidos for ca, a in lejos for cb, b in lejos
+                   if a != b and ca == cb) and diagonales < 2:
+                continue  # las puntas se unen con la misma capa y una sola diagonal: caja con «X» (cubo de inst.)
+            if len(casco) < 4 and diagonales < 2:
+                continue  # un triángulo no es una regadera con pendientes a sus esquinas
+        elif diagonales < 2:
+            continue  # coladera a media orilla: dos diagonales a las esquinas de enfrente (Laguna Villas)
+        if len(casco) < 3:
+            continue
+        cx, cy = (otros.sum(0) + o) / (len(otros) + 1)
+        salida.append((float(cx), float(cy), float(o[0]), float(o[1]), casco))
+    return salida
+
+
+def _casco(P: list) -> list:
+    """Envolvente convexa (cadena monótona)."""
+    P = sorted(set((round(x, 4), round(y, 4)) for x, y in P))
+    if len(P) < 3:
+        return P
+    cr = lambda o, a, b: (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, up = [], []
+    for q in P:
+        while len(lo) >= 2 and cr(lo[-2], lo[-1], q) <= 0:
+            lo.pop()
+        lo.append(q)
+    for q in reversed(P):
+        while len(up) >= 2 and cr(up[-2], up[-1], q) <= 0:
+            up.pop()
+        up.append(q)
+    return lo[:-1] + up[:-1]
+
+
 def semillas(plano, zonas: list[dict]) -> list[tuple[str, dict, float, float, str]]:
-    """(texto, zona, x, y, de_donde) de textos y bloques."""
+    """(texto, zona, x, y, de_donde) de abanicos de pendiente, textos y bloques."""
     out = []
-    for t in plano.textos:
+    reg = next((z for z in zonas if z.get("pendientes")), None)
+    pend = pendientes(plano) if reg else []
+    for t in list(plano.textos) + list(getattr(plano, "textos_anidados", None) or []):
         tx = " ".join((t.texto or "").split())
         if not tx or len(tx) > 60 or NO_SEMILLA.search(tx):
             continue
@@ -547,6 +732,13 @@ def semillas(plano, zonas: list[dict]) -> list[tuple[str, dict, float, float, st
         z = zona_de(nombre, zonas)
         if z:
             out.append((z["zona"].capitalize(), z, x, y, "bloque"))
+    if pend:
+        # un abanico de pendientes es regadera solo si tiene cerca (1.5 m) un texto o bloque de regadera;
+        # las coladeras de balcones, terrazas y cocinas también tienen pendientes
+        pistas = np.array([(x, y) for _t, z, x, y, _d in out if z is reg], dtype=np.float64).reshape(-1, 2)
+        suyas = [(reg["zona"].capitalize(), reg, cx, cy, "pendientes") for cx, cy, _ox, _oy, _h in pend
+                 if len(pistas) and np.min(np.hypot(pistas[:, 0] - cx, pistas[:, 1] - cy)) <= 1.5]
+        out = suyas + out
     return out
 
 
@@ -555,7 +747,17 @@ def detectar(plano, zonas: list[dict], ocupadas: list[list]) -> tuple[list[dict]
     lineas = Lineas(plano)
     hechas: list[dict] = []
     sin_cerrar: list[dict] = []
-    for texto, z, x, y, de in semillas(plano, zonas):
+    sem = semillas(plano, zonas)
+    abanicos = pendientes(plano) if any(z.get("pendientes") for z in zonas) else []
+    if abanicos:
+        # el plano «dibuja pendientes» solo si la mayoría de las pistas de regadera tienen un abanico a 1.5 m
+        cen = np.array([(a[0], a[1]) for a in abanicos])
+        pistas = [(x, y) for _t, z, x, y, de in sem if z.get("pendientes") and de != "pendientes"]
+        con = sum(1 for x, y in pistas if np.min(np.hypot(cen[:, 0] - x, cen[:, 1] - y)) <= 1.5)
+        if not pistas or con < 0.5 * len(pistas):
+            abanicos = []
+            sem = [q for q in sem if q[4] != "pendientes"]
+    for texto, z, x, y, de in sem:
         if any(_dentro(x, y, p) for p in ocupadas) or any(_dentro(x, y, h["pts"]) for h in hechas):
             continue
         intentos = [(x, y)]
@@ -568,13 +770,60 @@ def detectar(plano, zonas: list[dict], ocupadas: list[list]) -> tuple[list[dict]
                 mejor = None
                 break
             r = cuarto_en(lineas, ix, iy, z["min"], z["max"], z.get("cruza"), z.get("celda_max", CELDA_MAX), bool(z.get("hasta_borde")))
-            if r and (mejor is None or _area(r[0]) > _area(mejor[0])):
+            # gana el que cerró sin tapar vanos; entre iguales, el más grande
+            if r and (mejor is None or (r[1], -_area(r[0])) < (mejor[1], -_area(mejor[0]))):
                 mejor = r
+        if abanicos and z.get("pendientes") and len(abanicos) >= 3:
+            mejor = _con_pendientes(mejor, abanicos, lineas, x, y, de, z)
+        if mejor and any(_dentro(*_centro(mejor[0]), h["pts"]) for h in hechas):
+            mejor = None
         if mejor:
             hechas.append({"pts": mejor[0], "nombre": texto, "zona": z, "x": x, "y": y, "hueco": mejor[1], "de": de})
         elif de == "texto":
             sin_cerrar.append({"texto": texto, "x": round(x, 3), "y": round(y, 3)})
     return hechas, sin_cerrar, lineas
+
+
+def _centro(pts) -> tuple[float, float]:
+    return sum(q[0] for q in pts) / len(pts), sum(q[1] for q in pts) / len(pts)
+
+
+def _rect_alineado(pts: list, th: float) -> list:
+    """Rectángulo que encierra los puntos, a escuadra con los muros (ángulo th)."""
+    c, s_ = math.cos(th), math.sin(th)
+    u = [(x * c + y * s_, -x * s_ + y * c) for x, y in pts]
+    a0, a1 = min(q[0] for q in u), max(q[0] for q in u)
+    b0, b1 = min(q[1] for q in u), max(q[1] for q in u)
+    return [(a * c - b * s_, a * s_ + b * c) for a, b in ((a0, b0), (a1, b0), (a1, b1), (a0, b1))]
+
+
+def _con_pendientes(mejor, abanicos, lineas: Lineas, x: float, y: float, de: str, z: dict):
+    """El plano dibuja pendientes (abanicos de líneas desde la coladera a las esquinas de cada regadera):
+    - un cuarto sin abanico no es regadera (nicho, closet, columna…);
+    - el cuarto debe medir entre 1.0 y 1.2 veces lo que cubre su abanico (si mide mucho más, se salió a otro
+      cuarto; si mide menos, se cortó);
+    - si no cuadra y la semilla es el abanico, se usa el abanico: su rectángulo a escuadra con los muros si el
+      abanico lo llena (≥ 85 %), o el abanico mismo (regadera en trapecio)."""
+    dentro = [a for a in abanicos if mejor and _dentro(a[0], a[1], mejor[0])]
+    if mejor and dentro:
+        h = max(dentro, key=lambda a: _area(a[4]))
+        base = _area(h[4]) * (2 if len(h[4]) == 3 else 1)  # el triángulo cubre la mitad de su rectángulo
+        r = _area(mejor[0]) / max(base, 1e-9)
+        if 1.0 <= r <= 1.2:
+            return mejor
+    if de != "pendientes":
+        return None
+    a = next((a for a in abanicos if abs(a[0] - x) < 1e-6 and abs(a[1] - y) < 1e-6), None)
+    if a is None or len(a[4]) < 3:
+        return None
+    casco = a[4]
+    seg = lineas.en_caja(x - 3, y - 3, x + 3, y + 3)
+    rect = _rect_alineado(casco, _direccion(seg))
+    # triángulo (coladera a media orilla) o abanico que llena su rectángulo: el rectángulo; si no, el abanico
+    pol = rect if len(casco) == 3 or _area(casco) >= 0.85 * _area(rect) else casco
+    if not z["min"] <= _area(pol) <= z["max"]:
+        return None
+    return [[round(px, 4), round(py, 4)] for px, py in pol], 0.0
 
 
 def copiar_a_plantas(hechas: list[dict], lineas: Lineas, titulos, planta_de, ocupadas: list[list]) -> list[dict]:

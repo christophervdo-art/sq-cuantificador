@@ -96,9 +96,23 @@ def _dentro(px: float, py: float, pts) -> bool:
 def _planta_de(x: float, y: float, titulos) -> str:
     if not titulos:
         return "Planta"
+    regiones = [t for t in titulos if getattr(t, "region", None)]
+    if regiones:  # plantas en columna: la región que contiene el punto (si ninguna, la más cercana en Y)
+        for t in regiones:
+            x0, y0, x1, y1 = t.region
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                return t.texto[:60]
+        t = min(regiones, key=lambda t: abs((t.region[1] + t.region[3]) / 2 - y))
+        return t.texto[:60]
     # Plantas en fila: la del título más cercano en X (y si empatan, en Y).
     t = min(titulos, key=lambda t: (abs(t.x - x), abs(t.y - y)))
     return t.texto[:60]
+
+
+def en_alguna_planta(x: float, y: float, titulos) -> bool:
+    """False si el punto queda fuera de toda planta (solo se sabe con plantas en columna)."""
+    regiones = [t.region for t in titulos if getattr(t, "region", None)]
+    return not regiones or any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in regiones)
 
 
 def proponer(plano: Plano, reglas: dict, prefijo: str, inicio: int = 1) -> list[Area]:
