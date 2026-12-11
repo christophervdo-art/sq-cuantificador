@@ -11,6 +11,13 @@
 - **Casos dorados:** BSL (cementicio 5,024.68, vehicular 678.47, SBS 607.52 m²), LH02 (SBS 790.0 base + 56.3 por
   confirmar), MOST F1 (pendiente de probar: áreas del sombreado del cliente).
 
+## Estado (11-dic-2026, v0.5.0)
+- Detección por reglas (sin IA) de **regaderas**, de muro a muro con sardinel y banca (criterio de Christopher, 10-dic):
+  se propone sola en planos sin capa SQ medida, como «pendiente» con nota. BSL: 46 de 49 al 10 % (32 al 2 %);
+  MOST: 32 de 37 al 2 %. Terrazas (hasta cancel/barandal) medidas pero apagadas: 6 de 24. Detalle en `detectar.py`.
+- «Lados con muro» 2, 3 o 4 en la tabla de zonas y en cada área (2 = regadera en esquina).
+- Pendiente: probar con los planos y volumetrías de Kirah (carpeta KIRAH de «SQ PLANOS OBRAS CLIENTES»).
+
 ## Estado (10-dic-2026, v0.2.0)
 Revisión de la pantalla (impeccable + break-ui + principios de Felix, 21/40) y sus arreglos: límites en el servidor
 (altura 0–6 m, niveles 1–60, muro ≤ perímetro), avance «Revisadas X de N», aviso de pendientes y sin nombre al exportar,

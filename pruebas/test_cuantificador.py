@@ -290,6 +290,17 @@ class Zonas(unittest.TestCase):
         self.assertAlmostEqual(r["perimetro_muro"], 4.8 - 1.5, places=4)
         self.assertAlmostEqual(r["cantidad"], 1.35 + 3.3 * 1.80, places=4)
 
+    def test_lados_por_area(self):
+        a = self.nueva([[20, 20], [21.5, 20], [21.5, 20.9], [20, 20.9]])
+        O.actualizar_area("Prueba zonas", a["id"], {"nombre": "Regadera esquina"})
+        r = O.actualizar_area("Prueba zonas", a["id"], {"lados": 2})  # en esquina: sin la entrada ni el lado de junto
+        self.assertAlmostEqual(r["perimetro_muro"], 1.5 + 0.9, places=4)
+        self.assertTrue(r["fijo"])
+        r = O.actualizar_area("Prueba zonas", a["id"], {"lados": 0})
+        self.assertEqual(r["perimetro_muro"], 0)
+        with self.assertRaises(ValueError):
+            O.actualizar_area("Prueba zonas", a["id"], {"lados": 5})
+
     def test_mano_manda(self):
         a = self.nueva([[10, 20], [14, 20], [14, 23], [10, 23]])
         O.actualizar_area("Prueba zonas", a["id"], {"altura": 0.25})
@@ -330,6 +341,53 @@ def dxf_fase2_v2(ruta: Path, dx: float = 100.0) -> None:
     m.add_lwpolyline([(12 + dx, 10), (16 + dx, 10), (16 + dx, 14), (12 + dx, 14)], close=True, dxfattribs={"layer": "SQ-CHAFLAN-015"})
     m.add_lwpolyline([(20 + dx, 10), (25 + dx, 10)], dxfattribs={"layer": "SQ-PRETIL-060"})  # pretil nuevo
     d.saveas(ruta)
+
+
+def dxf_bano(ruta: Path) -> None:
+    """Baño 3 × 2 con puerta; regadera de 1.2 × 1.0 en la esquina: 3 muros, sardinel doble (0.10) del lado abierto
+    y una banca (mobiliario fijo) que la parte; la llave es un bloque «Shower_Faucet» en el muro."""
+    d = ezdxf.new("R2018")
+    d.header["$INSUNITS"] = 6
+    m = d.modelspace()
+    for capa in ("A-MUROS", "A- Sardinel", "A- mobiliario fijo", "A-TEXTO"):
+        d.layers.add(capa)
+    muros = [((0, 0), (2, 0)), ((2.8, 0), (3, 0)), ((3, 0), (3, 2)), ((3, 2), (0, 2)), ((0, 2), (0, 0)),
+             ((1.2, 1.0), (1.2, 2.0))]
+    for a, b in muros:
+        m.add_line(a, b, dxfattribs={"layer": "A-MUROS"})
+    for y in (1.0, 1.1):
+        m.add_line((0, y), (1.2, y), dxfattribs={"layer": "A- Sardinel"})
+    m.add_line((0.9, 1.1), (0.9, 2.0), dxfattribs={"layer": "A- mobiliario fijo"})
+    blk = d.blocks.new("Shower_Faucet")
+    blk.add_circle((0, 0), 0.04)
+    m.add_blockref("Shower_Faucet", (0.05, 1.55), dxfattribs={"layer": "A- mobiliario fijo"})
+    m.add_text("PLANTA BAJA", height=0.65, dxfattribs={"layer": "A-TEXTO", "insert": (0.5, -3)})
+    d.saveas(ruta)
+
+
+class Deteccion(unittest.TestCase):
+    """Detección por reglas (sin IA): la regadera se mide de muro a muro, cruzando sardinel y banca."""
+
+    @classmethod
+    def setUpClass(cls):
+        ruta = TMP / "bano.dxf"
+        dxf_bano(ruta)
+        O.crear("Prueba bano", prefijo="R")
+        cls.meta = O.agregar_plano("Prueba bano", "bano.dxf", ruta.read_bytes())
+
+    def test_regadera_muro_a_muro(self):
+        self.assertEqual(self.meta["detectadas"], 1)
+        a = next(d for d in O.cargar("Prueba bano")["areas"] if "detectada" in d["origen"])
+        self.assertAlmostEqual(a["area"], 1.2 * 1.0, delta=1.2 * 0.02)
+        self.assertEqual(a["estado"], "pendiente")  # la persona decide
+        self.assertEqual(a["zona"], "Regadera")
+        self.assertAlmostEqual(a["altura"], 1.80)
+        self.assertAlmostEqual(a["perimetro_muro"], a["perimetro"] - 1.2, delta=0.05)  # 3 muros: sin la entrada
+
+    def test_no_en_planos_medidos(self):
+        o = {"reglas": {"capas_medidas": ["SQ-IMPER-MEDIDO"]}}
+        plano = type("P", (), {"poligonos": [type("Q", (), {"capa": "SQ-IMPER-MEDIDO"})()]})()
+        self.assertEqual(O.detectar_en_plano(o, plano, [], "p1"), 0)
 
 
 class Versiones(unittest.TestCase):

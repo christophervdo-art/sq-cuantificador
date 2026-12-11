@@ -116,7 +116,25 @@ def zonas_de(o: dict) -> list[dict]:
 
 
 def _lado_mayor(pts: list) -> float:
-    return max(((pts[i][0] - pts[i - 1][0]) ** 2 + (pts[i][1] - pts[i - 1][1]) ** 2) ** 0.5 for i in range(len(pts)))
+    return max(_lados(pts))
+
+
+def _lados(pts: list) -> list:
+    return [((pts[i][0] - pts[i - 1][0]) ** 2 + (pts[i][1] - pts[i - 1][1]) ** 2) ** 0.5 for i in range(len(pts))]
+
+
+def muro_con_lados(pts: list, per: float, lados: int) -> float:
+    """Largo de muro según cuántos lados lo llevan.
+    4 = todo el perímetro; 3 = sin el lado más largo (la entrada);
+    2 = en esquina: sin el lado más largo ni el más largo de sus dos vecinos."""
+    if lados >= 4 or len(pts) < 3:
+        return per
+    ls = _lados(pts)
+    i = max(range(len(ls)), key=ls.__getitem__)
+    quitar = ls[i]
+    if lados == 2:
+        quitar += max(ls[i - 1], ls[(i + 1) % len(ls)])
+    return round(max(per - quitar, 0.0), 4)
 
 
 def aplicar_zona(o: dict, d: dict) -> bool:
@@ -138,7 +156,7 @@ def aplicar_zona(o: dict, d: dict) -> bool:
     if z.get("grupo") in A.GRUPOS:
         d["grupo"] = z["grupo"]
     per = d.get("perimetro") or 0
-    d["perimetro_muro"] = round(per - _lado_mayor(d["pts"]), 4) if int(z.get("lados", 4)) == 3 and len(d["pts"]) >= 3 else per
+    d["perimetro_muro"] = muro_con_lados(d["pts"], per, int(z.get("lados", 4)))
     d["cantidad"] = _area_obj(d).cantidad
     return True
 
@@ -213,13 +231,61 @@ def agregar_plano(nombre_obra: str, nombre_archivo: str, datos: bytes) -> dict:
             a.id = f"{a.id}-{pid}"
         o["areas"].append(a.a_dict())
     o["siguiente"] = _siguiente(o)
+    detectadas = detectar_en_plano(o, plano, nuevas, pid)
     meta = {"id": pid, "archivo": base, "mb": round(len(datos) / 1048576, 2), "entidades": plano.entidades,
             "capas": plano.capas[:400], "caja": plano.caja, "vista": _vista(plano), "segmentos": len(plano.seg) // 4,
             "titulos": [{"texto": t.texto, "x": t.x, "y": t.y, "niveles": lector.niveles_de(t.texto)} for t in lector.titulos_de_planta(plano)],
-            "areas_propuestas": len(nuevas), "segundos": round(seg_t, 1), "version_dxf": plano.version, "unidades": plano.unidades}
+            "areas_propuestas": len(nuevas) + detectadas, "detectadas": detectadas, "segundos": round(seg_t, 1), "version_dxf": plano.version, "unidades": plano.unidades}
     o["planos"].append(meta)
     guardar(o)
     return meta
+
+
+def detectar_en_plano(o: dict, plano, nuevas: list, pid: str) -> int:
+    """Detección automática (sin IA, por reglas): solo en planos sin áreas medidas y solo las zonas que la pasaron
+    contra un plano aprobado (hoy: regaderas, 50 de 58 en BSL al 10 %). Quedan pendientes: la persona decide."""
+    from . import detectar
+
+    medidas = set(o["reglas"].get("capas_medidas", []))
+    if any(p.capa in medidas for p in plano.poligonos):
+        return 0
+    tabla = {detectar._norm(z["zona"]): z for z in zonas_de(o)}
+    zonas = []
+    for f in detectar.ZONAS_DE_FABRICA:
+        if not f.get("auto"):
+            continue
+        z = dict(f)
+        propia = tabla.get(detectar._norm(f["zona"]))
+        if propia:  # palabras de la tabla de la obra (Christopher las ajusta), forma de buscar de fábrica
+            z["palabras"] = list(dict.fromkeys([*f["palabras"], *[detectar._norm(x) for x in propia.get("palabras", [])]]))
+        zonas.append(z)
+    if not zonas:
+        return 0
+    try:
+        hechas, _sin, _lin = detectar.detectar(plano, zonas, [a.pts for a in nuevas if not a.lineal])
+    except Exception as e:  # noqa: BLE001 (la detección nunca impide agregar el plano)
+        import sys
+        print(f"detección falló en {plano.nombre}: {type(e).__name__}: {e}", file=sys.stderr)
+        return 0
+    titulos = lector.titulos_de_planta(plano)
+    n = 0
+    for h in hechas:
+        pts = [[round(x, 4), round(y, 4)] for x, y in h["pts"]]
+        cx, cy = sum(q[0] for q in pts) / len(pts), sum(q[1] for q in pts) / len(pts)
+        planta = A._planta_de(cx, cy, titulos)
+        a = A.Area(id=f"{o['prefijo']}-{_siguiente(o):03d}", plano=plano.nombre, planta=planta,
+                   nombre=h["zona"]["zona"].capitalize(), piezas=lector.niveles_de(planta), sistema="", grupo="base",
+                   pts=pts, area=0, perimetro=0, perimetro_muro=0, altura=0.10,
+                   origen=f"{plano.nombre} · detectada ({h['de']})",
+                   nota="Detectada sola: revisa el contorno antes de darle Va.")
+        A.recalcular(a)
+        a.perimetro_muro = a.perimetro
+        d = a.a_dict()
+        aplicar_zona(o, d)
+        o["areas"].append(d)
+        o["siguiente"] = _siguiente(o)
+        n += 1
+    return n
 
 
 def _vista(plano) -> list[float]:
@@ -260,6 +326,11 @@ def actualizar_area(nombre_obra: str, ident: str, cambios: dict) -> dict:
     for d in o["areas"]:
         if d["id"] == ident:
             antes = {k: d.get(k) for k in cambios if k in EDITABLES}
+            if "lados" in cambios and not d.get("lineal"):
+                n = _numero(cambios.pop("lados"), "Lados con muro")
+                if n not in (0, 2, 3, 4):
+                    raise ValueError("Los lados con muro son 0, 2, 3 o 4.")
+                cambios["perimetro_muro"] = 0.0 if n == 0 else muro_con_lados(d["pts"], d.get("perimetro") or 0, int(n))
             for k, v in cambios.items():
                 if k not in EDITABLES:
                     continue
@@ -404,8 +475,8 @@ def guardar_zonas(nombre_obra: str, zonas: list, predeterminar: bool = False) ->
         if not 0 <= alt <= ALTURA_MAX:
             raise ValueError(f"Renglón {i} ({nombre}): la altura va de 0 a {ALTURA_MAX:g} m.")
         lados = int(_numero(z.get("lados", 4), "Lados"))
-        if lados not in (3, 4):
-            raise ValueError(f"Renglón {i} ({nombre}): los lados con muro son 3 o 4.")
+        if lados not in (2, 3, 4):
+            raise ValueError(f"Renglón {i} ({nombre}): los lados con muro son 2, 3 o 4.")
         sis = str(z.get("sistema", ""))
         if sis and sis not in o["reglas"].get("sistemas", {}):
             raise ValueError(f"Renglón {i} ({nombre}): el sistema {sis} no existe.")

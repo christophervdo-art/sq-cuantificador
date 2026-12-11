@@ -89,6 +89,7 @@ details#secObra>summary b{color:var(--ink)}
 .tz{width:100%;border-collapse:collapse;font-size:13px}.tz th{text-align:left;color:var(--mut);font-weight:600;padding:4px}.tz td{padding:3px}
 .tz input,.tz select{width:100%;min-height:32px}.tz td.n input{width:74px}
 kbd{font:12px ui-monospace,monospace;border:1px solid var(--rule);border-radius:4px;padding:0 4px;background:#fff}
+.lados{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--mut)}.lados span{margin-right:4px}.lados button{min-height:28px;padding:0 10px}
 </style>
 </head>
 <body>
@@ -179,13 +180,13 @@ function filaZona(z) {
     <td><input data-z="palabras" value="${esc((z.palabras || []).join(', '))}" title="Palabras separadas por coma; se buscan en el nombre del área"></td>
     <td><select data-z="sistema">${['', ...Object.keys(sis)].map((k) => `<option value="${esc(k)}" ${z.sistema === k ? 'selected' : ''}>${k ? esc(k + ' · ' + sis[k].nombre) : '— igual —'}</option>`).join('')}</select></td>
     <td class="n"><input data-z="altura" type="number" step="0.05" min="0" max="6" value="${Number(z.altura || 0).toFixed(2)}"></td>
-    <td class="n"><select data-z="lados"><option value="4" ${z.lados != 3 ? 'selected' : ''}>4</option><option value="3" ${z.lados == 3 ? 'selected' : ''}>3</option></select></td>
+    <td class="n"><select data-z="lados">${[4, 3, 2].map((n) => `<option value="${n}" ${Number(z.lados || 4) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
     <td><select data-z="grupo">${['base', 'opcional', 'por_confirmar'].map((g) => `<option value="${g}" ${z.grupo === g ? 'selected' : ''}>${({ base: 'Base', opcional: 'Opcional', por_confirmar: 'Por confirmar' })[g]}</option>`).join('')}</select></td>
     <td><button type="button" class="qz" title="Quitar renglón" aria-label="Quitar renglón">×</button></td></tr>`;
 }
 function abrirZonas() {
   modal(`<h3 style="margin-top:0">Alturas por zona</h3>
-    <p class="calc" style="margin-top:0">Cuando un área trazada a mano se llama «regadera», «terraza», etc., toma estos valores. Lados 3 = sin el lado más largo (la entrada de la regadera). Los valores de fábrica vienen de BSL y son provisionales.</p>
+    <p class="calc" style="margin-top:0">Cuando un área trazada a mano se llama «regadera», «terraza», etc., toma estos valores. Lados 3 = sin el lado más largo (la entrada de la regadera); 2 = regadera en esquina (sin la entrada ni el lado de junto). Los valores de fábrica vienen de BSL y son provisionales.</p>
     <form id="fZonas"><table class="tz"><thead><tr><th>Zona</th><th>Palabras en el nombre</th><th>Sistema</th><th>Altura (m)</th><th>Lados con muro</th><th>Grupo</th><th></th></tr></thead>
     <tbody id="tzCuerpo">${(obra.reglas.zonas || []).map(filaZona).join('')}</tbody></table>
     <div class="fila" style="margin-top:8px"><button type="button" id="tzMas">Agregar zona</button></div>
@@ -408,12 +409,14 @@ function pintarFicha() {
     <label>Grupo<select data-k="grupo">${['base', 'opcional', 'por_confirmar'].map((g) => `<option value="${g}" ${a.grupo === g ? 'selected' : ''}>${({ base: 'Base', opcional: 'Opcional', por_confirmar: 'Por confirmar' })[g]}</option>`).join('')}</select></label>
     <div class="dos"><label>Altura (m)<input data-k="altura" type="number" step="0.05" min="0" max="6" value="${d2(a.altura)}"></label><label title="Perímetro con muro, donde sube la impermeabilización">Muro (m)<input data-k="perimetro_muro" type="number" step="0.01" min="0" value="${d2(a.perimetro_muro)}"></label><label>Niveles<input data-k="piezas" type="number" step="1" min="1" max="60" value="${a.piezas}"></label></div>
     <div class="calc" style="margin-top:4px">Perímetro total ${fmt(a.perimetro)} m. Arrastra los vértices en el plano para corregir el contorno.</div>
+    ${a.lineal ? '' : `<div class="lados" role="group" aria-label="Lados con muro"><span>Lados con muro</span>${[4, 3, 2, 0].map((n) => `<button type="button" data-lados="${n}">${n === 0 ? 'ninguno' : n}</button>`).join('')}</div>`}
     ${a.zona ? `<div class="calc" style="margin-top:4px">Zona «${esc(a.zona)}»: altura, muro y sistema de la tabla de alturas por zona. Si los cambias aquí, se quedan como los dejes.</div>` : ''}
     <label>Nota<textarea data-k="nota" rows="2">${esc(a.nota)}</textarea></label>
     <div class="fila" style="margin-top:10px;gap:6px;flex-wrap:wrap">${a.lineal ? '' : '<button id="btnCopiar" title="Busca las mismas esquinas en las otras plantas del plano y crea una copia pendiente en cada una">Copiar a plantas iguales</button>'}${a.manual ? '<button id="btnBorrar" style="color:var(--no)">Borrar esta área (trazada a mano)</button>' : ''}</div>`;
   if ($('btnCopiar')) $('btnCopiar').onclick = () => copiarAPlantas([a.id], a.id);
   if ($('btnBorrar')) $('btnBorrar').onclick = () => borrarArea(a.id);
   for (const b of f.querySelectorAll('.est button')) b.onclick = () => cambiar(a.id, { estado: a.estado === b.dataset.e ? 'pendiente' : b.dataset.e });
+  for (const b of f.querySelectorAll('[data-lados]')) b.onclick = () => cambiar(a.id, { lados: Number(b.dataset.lados) });
   for (const i of f.querySelectorAll('[data-k]')) i.onchange = () => cambiar(a.id, { [i.dataset.k]: i.type === 'number' ? Number(i.value) : i.value });
 }
 // El servidor manda las cifras de todas las áreas: mover un contorno puede cambiar el descuento de la que lo contiene.

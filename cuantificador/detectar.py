@@ -13,9 +13,13 @@
 Las zonas, sistemas y alturas vienen de reglas.json («zonas») y Christopher las decide; los valores de fábrica
 son los de BSL (provisionales).
 
-ESTADO (10-dic-2026): la detección por textos se midió contra las 133 áreas aprobadas de BSL y solo 3 cuadraron
-(±10 %): las regaderas tienen sardineles y bancas que las parten y las terrazas llegan al borde de losa, no al
-barandal. No está conectada a la propuesta hasta tener el criterio de Christopher por zona.
+ESTADO (11-dic-2026, v0.5): criterio de Christopher: regaderas de muro a muro (incluye sardinel y banca), terrazas
+hasta el cancel o barandal. Medido contra áreas aprobadas:
+- Regaderas («auto», se proponen solas): BSL 49 propuestas, 46 al 10 % (32 al 2 %); MOST N2/N22/N24, 32 de 37 al 2 %.
+  Cruzan sardinel, banca y mobiliario fijo; si el arquitecto dibujó la impermeabilización (capa «IMPER…»), llegan a ella.
+- Terrazas: 6 de 24 al 2 % en BSL (las E/F); las columnas y ductos dentro de la terraza todavía las cortan. Apagadas.
+- Pasillos, azoteas, estacionamiento: sin texto o sin cerrar; se trazan con «Clic en el cuarto».
+Una zona se prende («auto») solo cuando acierta la mayoría contra un plano aprobado.
 `copiar_a_plantas` sí se usa (botón «Copiar a plantas iguales»): con BSL, 33 de 41 copias cuadran al 1 %.
 """
 from __future__ import annotations
@@ -41,9 +45,10 @@ NO_ES_MURO = re.compile(
 
 ZONAS_DE_FABRICA = [
     {"zona": "regadera", "palabras": ["REGADERA", "DUCHA", "SHOWER"], "sistema": "SIS-015", "altura": 1.80,
-     "grupo": "base", "min": 0.5, "max": 3.5},
+     "grupo": "base", "min": 0.5, "max": 3.5, "cruza": r"sardinel|mobiliario fijo|banca", "auto": True},
     {"zona": "terraza", "palabras": ["TERRAZA", "BALCON", "ROOFTOP", "ROOF GARDEN"], "sistema": "SIS-015",
-     "altura": 0.10, "grupo": "base", "min": 1.5, "max": 400},
+     "altura": 0.10, "grupo": "base", "min": 1.5, "max": 400, "cruza": r"herreria|barandal|jardiner|muro block",
+     "celda_max": 3, "hasta_borde": True},
     {"zona": "azotea", "palabras": ["AZOTEA"], "sistema": "SIS-014", "altura": 0.30, "grupo": "base", "min": 5, "max": 3000},
     {"zona": "cuarto de máquinas", "palabras": ["CUARTO DE MAQUINAS"], "sistema": "SIS-015", "altura": 0.40,
      "grupo": "base", "min": 3, "max": 300},
@@ -75,6 +80,7 @@ class Lineas:
     """Segmentos que forman cuartos, con búsqueda por caja y extremos para pegar esquinas."""
 
     def __init__(self, plano=None, seg: bytes | None = None):
+        self._todas = None
         if plano is None:  # solo las líneas (caché de la obra): se usan todas
             s = np.frombuffer(seg, dtype=np.float32).reshape(-1, 4).astype(np.float64)
             self._armar(s)
@@ -87,6 +93,11 @@ class Lineas:
         muro = np.array(blancas or [True], dtype=bool)
         keep = muro[np.minimum(capa, len(muro) - 1)] if len(capa) == len(s) else np.ones(len(s), bool)
         self._armar(s[keep])
+        # todas las líneas con su capa, para los divisores que una zona puede cruzar (sardinel, banca…)
+        self._todas = s
+        self._capa = capa if len(capa) == len(s) else np.zeros(len(s), np.uint16)
+        self._nombres = list(plano.capas_seg) or ["0"]
+        self._div_cache: dict = {}
 
     def _armar(self, s):
         self.s = s
@@ -97,9 +108,45 @@ class Lineas:
         self.claves = np.unique(q[:, 0] * 10_000_000 + q[:, 1])
         self.ext = e
 
-    def en_caja(self, x0, y0, x1, y1):
+    def en_caja(self, x0, y0, x1, y1, sin: str | None = None):
         m = (self.xmax >= x0) & (self.xmin <= x1) & (self.ymax >= y0) & (self.ymin <= y1)
+        if sin and self._todas is not None:  # sin las capas divisoras (se rasterizan aparte)
+            nombres = np.array([bool(re.search(sin, c, re.I)) for c in self._nombres])
+            m &= ~self._es_div(sin, nombres)[0]
         return self.s[m]
+
+    def _es_div(self, regex: str, nombres=None):
+        if regex not in self._div_cache:
+            nombres = np.array([bool(re.search(regex, c, re.I)) for c in self._nombres]) if nombres is None else nombres
+            todas_div = nombres[np.minimum(self._capa, len(nombres) - 1)]
+            d = self._todas[todas_div]
+            # máscara sobre self.s (muros): los muros que también son divisores
+            q = lambda a: np.round(a / 0.001).astype(np.int64)
+            claves = set(map(tuple, q(d)))
+            en_s = np.array([tuple(r) in claves for r in q(self.s)], dtype=bool) if len(d) else np.zeros(len(self.s), bool)
+            self._div_cache[regex] = (en_s, d)
+        return self._div_cache[regex]
+
+    def acabados(self, x0, y0, x1, y1) -> np.ndarray:
+        """Líneas de impermeabilización que dibujó el arquitecto (capa con «IMPER», nunca las SQ): marcan la cara
+        del muro detrás del azulejo y el aplanado."""
+        if self._todas is None:
+            return np.zeros((0, 4))
+        if "_sin_sq" not in self._div_cache:
+            no_sq = np.array([("IMPER" in c.upper()) and not c.upper().startswith(("SQ-", "SQ_")) for c in self._nombres])
+            self._div_cache["_sin_sq"] = self._todas[no_sq[np.minimum(self._capa, len(no_sq) - 1)]]
+        d = self._div_cache["_sin_sq"]
+        m = (np.maximum(d[:, 0], d[:, 2]) >= x0) & (np.minimum(d[:, 0], d[:, 2]) <= x1) & \
+            (np.maximum(d[:, 1], d[:, 3]) >= y0) & (np.minimum(d[:, 1], d[:, 3]) <= y1)
+        return d[m]
+
+    def divisores(self, regex: str, x0, y0, x1, y1):
+        if self._todas is None:
+            return np.zeros((0, 4))
+        d = self._es_div(regex)[1]
+        m = (np.maximum(d[:, 0], d[:, 2]) >= x0) & (np.minimum(d[:, 0], d[:, 2]) <= x1) & \
+            (np.maximum(d[:, 1], d[:, 3]) >= y0) & (np.minimum(d[:, 1], d[:, 3]) <= y1)
+        return d[m]
 
     def hay_extremo(self, x: float, y: float) -> bool:
         qx, qy = round(x / 0.02), round(y / 0.02)
@@ -139,8 +186,9 @@ def _dilatar(m: np.ndarray, r: int) -> np.ndarray:
     return out
 
 
-def _rellenar(libre: np.ndarray, sx: int, sy: int, limite: int) -> np.ndarray | None:
-    """Relleno por renglones. None si toca la orilla o pasa del límite de pixeles (no está cerrado)."""
+def _rellenar(libre: np.ndarray, sx: int, sy: int, limite: int, parcial: list | None = None) -> np.ndarray | None:
+    """Relleno por renglones. None si toca la orilla o pasa del límite de pixeles (no está cerrado).
+    Si se da `parcial`, ahí queda lo recorrido cuando no cierra (para no volver a intentar desde ahí)."""
     H, W = libre.shape
     m = np.zeros_like(libre)
     pila = [(sx, sy)]
@@ -158,10 +206,14 @@ def _rellenar(libre: np.ndarray, sx: int, sy: int, limite: int) -> np.ndarray | 
         while xf < W - 1 and r[xf + 1] and not m[y, xf + 1]:
             xf += 1
         if xi == 0 or xf == W - 1 or y == 0 or y == H - 1:
+            if parcial is not None:
+                m[y, xi:xf + 1] = True; parcial.append(m)
             return None
         m[y, xi:xf + 1] = True
         n += xf - xi + 1
         if n > limite:
+            if parcial is not None:
+                parcial.append(m)
             return None
         for yy in (y - 1, y + 1):
             seg = fila_libre[yy, xi:xf + 1] & ~m[yy, xi:xf + 1]
@@ -244,6 +296,47 @@ def _pegar(pts, seg: np.ndarray, tol: float):
     return out
 
 
+def _empujar(pts, seg: np.ndarray, maximo: float = 0.05) -> list:
+    """Si el arquitecto dibujó la impermeabilización (capa «IMPER…») pegada al muro, detrás del azulejo y el
+    aplanado, cada lado se recorre hacia afuera hasta esa línea. Nunca más de `maximo`."""
+    n = len(pts)
+    if n < 3 or not len(seg):
+        return pts
+    area_firmada = sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n)) / 2
+    signo = 1 if area_firmada > 0 else -1
+    a = seg[:, :2]; d = seg[:, 2:] - a
+    L = np.hypot(d[:, 0], d[:, 1]); ok = L > 1e-6
+    a, d, L = a[ok], d[ok], L[ok]
+    u = d / L[:, None]
+    lineas = []  # cada lado: (punto, dirección unitaria) después de empujar
+    for i in range(n):
+        p0 = np.array(pts[i], float); p1 = np.array(pts[(i + 1) % n], float)
+        e = p1 - p0; le = float(np.hypot(*e))
+        if le < 1e-6:
+            lineas.append((p0, e)); continue
+        t = e / le
+        normal = np.array([t[1], -t[0]]) * signo  # hacia afuera
+        paralela = np.abs(u[:, 0] * t[1] - u[:, 1] * t[0]) < 0.035
+        dist = (a - p0) @ normal
+        s0 = (a - p0) @ t; s1 = s0 + (d @ t)
+        traslape = np.minimum(np.maximum(s0, s1), le) - np.maximum(np.minimum(s0, s1), 0)
+        cand = np.sort(dist[paralela & (traslape >= 0.5 * le) & (dist > 0.002) & (dist <= maximo)])
+        off = float(cand[0]) if len(cand) else 0.0
+        lineas.append((p0 + normal * off, t))
+    out = []
+    for i in range(n):
+        (pa, ta), (pb, tb) = lineas[i - 1], lineas[i]
+        den = ta[0] * tb[1] - ta[1] * tb[0]
+        if abs(den) < 1e-9:
+            out.append((float(pb[0]), float(pb[1]))); continue
+        k = ((pb[0] - pa[0]) * tb[1] - (pb[1] - pa[1]) * tb[0]) / den
+        q = pa + ta * k
+        if np.hypot(*(q - np.array(pts[i]))) > maximo * 2:  # esquina rara: se deja como estaba
+            q = np.array(pts[i], float)
+        out.append((float(q[0]), float(q[1])))
+    return out
+
+
 def _area(pts) -> float:
     return abs(sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1] for i in range(len(pts)))) / 2
 
@@ -257,18 +350,152 @@ def _dentro(px, py, pts) -> bool:
     return d
 
 
-def cuarto_en(lineas: Lineas, x: float, y: float, amin: float, amax: float) -> tuple[list, float] | None:
-    """Contorno del cuarto alrededor de (x, y) o None. Regresa (puntos, hueco cerrado en m)."""
+def _geodilatar(m: np.ndarray, bloqueo: np.ndarray, r: int) -> np.ndarray:
+    out = m.copy()
+    for _ in range(r):
+        out = _dilatar(out, 1) & ~bloqueo
+    return out | m
+
+
+CELDA_MAX = 1.1  # m²: un cuartito más grande detrás de un sardinel ya es otro espacio (el inodoro), no se junta
+
+
+def _etiquetar(libre: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Componentes conexas (4 vecinos) de los pixeles libres, por tramos de renglón.
+    Regresa (etiquetas, tamaño por etiqueta, toca la orilla por etiqueta); la etiqueta 0 es «no libre»."""
+    H, W = libre.shape
+    d = np.diff(np.pad(libre.astype(np.int8), ((0, 0), (1, 1))), axis=1)
+    fy, fx = np.nonzero(d == 1)
+    _, gx = np.nonzero(d == -1)  # mismo orden: renglón por renglón, de izquierda a derecha
+    n = len(fy)
+    padre = np.arange(n)
+
+    def raiz(i):
+        while padre[i] != i:
+            padre[i] = padre[padre[i]]
+            i = padre[i]
+        return i
+
+    inicio_fila = np.searchsorted(fy, np.arange(H + 1))
+    for y in range(1, H):
+        a0, a1 = inicio_fila[y - 1], inicio_fila[y]
+        b0, b1 = a1, inicio_fila[y + 1]
+        i, k = a0, b0
+        while i < a1 and k < b1:
+            if fx[i] < gx[k] and fx[k] < gx[i]:  # se traslapan
+                ri, rk = raiz(i), raiz(k)
+                if ri != rk:
+                    padre[rk] = ri
+            if gx[i] < gx[k]:
+                i += 1
+            else:
+                k += 1
+    raices = np.array([raiz(i) for i in range(n)], dtype=np.int64)
+    _, comp = np.unique(raices, return_inverse=True)
+    comp = comp + 1
+    lab = np.zeros((H, W), dtype=np.int32)
+    largos = gx - fx
+    filas = np.repeat(fy, largos)
+    cols = np.repeat(fx, largos) + (np.arange(largos.sum()) - np.repeat(np.cumsum(largos) - largos, largos))
+    lab[filas, cols] = np.repeat(comp, largos)
+    tam = np.bincount(lab.ravel(), minlength=comp.max() + 1 if n else 1)
+    orilla = np.zeros_like(tam, dtype=bool)
+    for borde in (lab[0], lab[-1], lab[:, 0], lab[:, -1]):
+        orilla[borde] = True
+    orilla[0] = True
+    return lab, tam, orilla
+
+
+def _franja(libre: np.ndarray, sx: int, sy: int, a: np.ndarray) -> np.ndarray | None:
+    """Franja delgada a lo largo del área (pretil, jardinera, entre el muro y el borde de losa) que sigue de largo
+    hacia las áreas vecinas: se corta a la altura de las esquinas del área (como si el muro divisorio siguiera)."""
+    ys, xs = np.nonzero(a)
+    y0, y1, x0, x1 = ys.min(), ys.max(), xs.min(), xs.max()
+    H, W = libre.shape
+    sal = int(round(0.6 / RES))
+    for vy0, vy1, vx0, vx1, eje in ((y0, y1, max(x0 - sal, 0), min(x1 + sal, W - 1), "x"),
+                                     (max(y0 - sal, 0), min(y1 + sal, H - 1), x0, x1, "y")):
+        cx, cy = min(max(sx, vx0), vx1), min(max(sy, vy0), vy1)
+        if not libre[cy, cx]:
+            continue
+        sub = np.zeros((vy1 - vy0 + 3, vx1 - vx0 + 3), dtype=bool)
+        sub[1:-1, 1:-1] = libre[vy0:vy1 + 1, vx0:vx1 + 1]
+        lado = (y1 - y0 + 1) if eje == "x" else (x1 - x0 + 1)
+        b = _rellenar(sub, cx - vx0 + 1, cy - vy0 + 1, int(lado * 0.3 / RES * 1.1) + 10)
+        if b is None:
+            continue
+        bys, bxs = np.nonzero(b[1:-1, 1:-1])
+        ancho = (bxs.max() - bxs.min() + 1) if eje == "x" else (bys.max() - bys.min() + 1)
+        largo = (bys.max() - bys.min() + 1) if eje == "x" else (bxs.max() - bxs.min() + 1)
+        llega = (bxs.min() == 0 or bxs.max() == vx1 - vx0) if eje == "x" else (bys.min() == 0 or bys.max() == vy1 - vy0)
+        # solo una franja angosta (≤ 0.3 m), a lo largo de casi toda el área y que no llega a la orilla de la ventana
+        if ancho * RES <= 0.3 and largo >= 0.8 * lado and not llega:
+            out = np.zeros_like(a)
+            out[vy0:vy1 + 1, vx0:vx1 + 1] = b[1:-1, 1:-1]
+            return out
+    return None
+
+
+def _fusionar(a: np.ndarray, muro: np.ndarray, div: np.ndarray, limite: int, r: int, celda_max: float = CELDA_MAX,
+              franjas: bool = False) -> np.ndarray:
+    """Junta al área los cuartitos cerrados que solo la separan líneas divisoras (sardinel, banca),
+    sin cruzar muros y sin pasar del límite. Al final las líneas divisoras de en medio quedan dentro."""
+    libre = ~(muro | div)
+    lab, tam, orilla = _etiquetar(libre)
+    cel = int(celda_max / RES / RES)
+    dentro = np.bincount(lab[a], minlength=len(tam))
+    descartadas: set = set(np.nonzero(dentro == tam)[0].tolist()) | {0}  # las que ya están completas en el área
+    probadas: set = set()
+    for _ in range(40):
+        anillo = _geodilatar(a, muro, r) & libre & ~a
+        candidatas = [int(e) for e in np.unique(lab[anillo]) if int(e) not in descartadas]
+        if not candidatas:
+            break
+        nuevo = False
+        for e in candidatas:
+            b = None
+            if not orilla[e] and tam[e] <= min(cel, max(limite - int(a.sum()), 0)):
+                b = lab == e
+                ys2, xs2 = np.nonzero(b)
+                largo = max(xs2.max() - xs2.min(), ys2.max() - ys2.min()) + 1
+                if largo * RES > 2.5 and len(xs2) / largo * RES < 0.3 and (b & _dilatar(a, r)).sum() < 0.5 * len(xs2):
+                    b = None  # franja larga y delgada que solo toca el cuarto en una punta (muro que se mete)
+            elif franjas and (e, int(a.sum())) not in probadas:
+                probadas.add((e, int(a.sum())))
+                py, px = np.nonzero(anillo & (lab == e))
+                for k in np.linspace(0, len(px) - 1, min(12, len(px))).astype(int):
+                    b = _franja(libre, int(px[k]), int(py[k]), a)
+                    if b is not None and not (b & a).any():
+                        break
+                    b = None
+            if b is None and not (franjas and tam[e] > cel):
+                descartadas.add(e)
+            if b is None:
+                continue
+            a = a | b
+            nuevo = True
+        if not nuevo:
+            break
+    return a | (div & _geodilatar(a, muro, 2))
+
+
+def cuarto_en(lineas: Lineas, x: float, y: float, amin: float, amax: float, cruza: str | None = None,
+              celda_max: float = CELDA_MAX, franjas: bool = False) -> tuple[list, float] | None:
+    """Contorno del cuarto alrededor de (x, y) o None. Regresa (puntos, hueco cerrado en m).
+    `cruza`: capas que parten el cuarto pero no lo limitan (p. ej. sardinel y banca de una regadera, que se mide
+    de muro a muro)."""
     lado = min(max(math.sqrt(amax) * 2.2, 8.0), 90.0)
     x0, y0 = x - lado / 2, y - lado / 2
     W = H = int(lado / RES)
-    seg = lineas.en_caja(x0, y0, x0 + lado, y0 + lado)
+    seg = lineas.en_caja(x0, y0, x0 + lado, y0 + lado, sin=cruza)
     muro = _rasterizar(seg, x0, y0, W, H)
+    div = _rasterizar(lineas.divisores(cruza, x0, y0, x0 + lado, y0 + lado), x0, y0, W, H) if cruza else np.zeros_like(muro)
+    todo = muro | div
     sx, sy = int((x - x0) / RES), int((y - y0) / RES)
     limite = int(amax / RES / RES * 1.05)
     for hueco in (0.0, 0.2, 0.5, 1.0):
         r = int(round(hueco / 2 / RES))
-        bloqueo = _dilatar(muro, r)
+        bloqueo = _dilatar(todo, r)
         libre = ~bloqueo
         # la semilla puede caer sobre una línea (texto encima de un muro): se busca el libre más cercano
         if not libre[sy, sx]:
@@ -283,17 +510,23 @@ def cuarto_en(lineas: Lineas, x: float, y: float, amin: float, amax: float) -> t
         if m is None:
             continue
         if r:
-            m = _dilatar(m, r) & ~muro  # regresa hasta la cara del muro
+            m = _dilatar(m, r) & ~todo  # regresa hasta la cara del muro
+        if cruza:
+            m = _fusionar(m, muro, div, limite, int(round(0.2 / RES)), celda_max, franjas)
         a = m.sum() * RES * RES
         if not amin <= a <= amax:
             return None
+        m = _dilatar(m, 1)  # el borde queda sobre la línea del muro, no un pixel adentro
         cont = _contorno(m)
         if len(cont) < 4:
             return None
         lejos = max(range(len(cont)), key=lambda i: (cont[i][0] - cont[0][0]) ** 2 + (cont[i][1] - cont[0][1]) ** 2)
         simple = _rdp(cont[: lejos + 1], 1.5)[:-1] + _rdp(cont[lejos:] + [cont[0]], 1.5)[:-1]
         mundo = [(x0 + (px + 0.5) * RES, y0 + (py + 0.5) * RES) for px, py in simple]
-        mundo = _limpiar(_pegar(mundo, seg, 0.08), 0.03)
+        segp = np.concatenate([seg, lineas.divisores(cruza, x0, y0, x0 + lado, y0 + lado)]) if cruza else seg
+        mundo = _limpiar(_pegar(mundo, segp, 0.08), 0.03)
+        if cruza and len(mundo) >= 3:
+            mundo = _empujar(mundo, lineas.acabados(x0, y0, x0 + lado, y0 + lado))
         if len(mundo) < 3 or not amin <= _area(mundo) <= amax:
             return None
         return [[round(px, 4), round(py, 4)] for px, py in mundo], hueco
@@ -334,7 +567,7 @@ def detectar(plano, zonas: list[dict], ocupadas: list[list]) -> tuple[list[dict]
             if any(_dentro(ix, iy, h["pts"]) for h in hechas):
                 mejor = None
                 break
-            r = cuarto_en(lineas, ix, iy, z["min"], z["max"])
+            r = cuarto_en(lineas, ix, iy, z["min"], z["max"], z.get("cruza"), z.get("celda_max", CELDA_MAX), bool(z.get("hasta_borde")))
             if r and (mejor is None or _area(r[0]) > _area(mejor[0])):
                 mejor = r
         if mejor:
