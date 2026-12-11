@@ -145,6 +145,7 @@ def proponer(plano: Plano, reglas: dict, prefijo: str, inicio: int = 1) -> list[
         )
 
     medidos = [p for p in plano.poligonos if p.capa in medidas and p.tipo != "HATCH"]
+    lineas = None  # muros del plano: solo se leen si hay polígonos candidatos
     for p in plano.poligonos:
         if p.area < minimo:
             continue
@@ -162,7 +163,18 @@ def proponer(plano: Plano, reglas: dict, prefijo: str, inicio: int = 1) -> list[
         elif p.capa not in medidas and not p.capa.upper().startswith("SQ-") \
                 and any(c in p.capa.lower() for c in candidatas) \
                 and not any(_dentro(*p.centro, m.pts) for m in medidos):
-            areas.append(nueva(p, f"{prefijo}-{n:03d}", None, f"{plano.nombre} · capa {p.capa} (propuesta)")); n += 1
+            a = nueva(p, f"{prefijo}-{n:03d}", None, f"{plano.nombre} · capa {p.capa} (propuesta)"); n += 1
+            # el polígono del arquitecto a veces se mete en el muro o la columna de estructura: no se cuenta
+            if lineas is None:
+                from . import detectar
+                lineas = detectar.Lineas(plano)
+            nuevo = detectar.sin_estructura([tuple(q) for q in a.pts], lineas)
+            if len(nuevo) != len(a.pts) or any(tuple(q) != tuple(r) for q, r in zip(nuevo, a.pts)):
+                a.pts = [[round(x, 4), round(y, 4)] for x, y in nuevo]
+                recalcular(a)
+                a.perimetro_muro = a.perimetro
+                a.nota = "Sin el muro o la columna de estructura que traía el polígono del plano."
+            areas.append(a)
     # Verticales por capa (F2): SQ-PRETIL-060 = pretil de 0.60 m; la línea puede ser abierta o cerrada.
     for capa, color, pts, cerrada in plano.verticales:
         m = VERTICAL.match(capa)

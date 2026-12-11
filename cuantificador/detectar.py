@@ -846,6 +846,71 @@ def _cerrar_en_jamba(pts: list, lineas: "Lineas", cx: float, cy: float) -> list:
     return [(round(x, 4), round(y, 4)) for x, y in rect]
 
 
+ESTRUCTURA = r"muro|column|estructur|concreto"
+
+
+def _mascara_poligono(pts, x0: float, y0: float, W: int, H: int) -> np.ndarray:
+    """Pixeles dentro del polígono (par-impar por renglón, al centro de cada pixel)."""
+    P = np.asarray(pts, dtype=np.float64)
+    Q = np.roll(P, -1, axis=0)
+    ys = y0 + (np.arange(H) + 0.5) * RES
+    xs = x0 + (np.arange(W) + 0.5) * RES
+    m = np.zeros((H, W), dtype=bool)
+    for (ax, ay), (bx, by) in zip(P, Q):
+        if ay == by:
+            continue
+        cruza = (ys >= min(ay, by)) & (ys < max(ay, by))
+        if not cruza.any():
+            continue
+        xc = ax + (ys[cruza] - ay) * (bx - ax) / (by - ay)
+        filas = np.nonzero(cruza)[0]
+        m[filas] ^= xs[None, :] < xc[:, None]
+    return m
+
+
+def sin_estructura(pts: list, lineas: "Lineas") -> list:
+    """Christopher (11-dic, terrazas de Laguna Flats): el muro o la columna de estructura no es parte del área.
+    Se quita del polígono lo que queda entre las líneas de muro/columna (todo lo que no tiene al menos 25 cm
+    libres de ancho); si no cambia más de 1 % o se parte en pedazos parecidos, se deja como estaba."""
+    if len(pts) < 3:
+        return pts
+    xs = [q[0] for q in pts]; ys = [q[1] for q in pts]
+    x0, y0 = min(xs) - 0.3, min(ys) - 0.3
+    W, H = int((max(xs) - x0 + 0.3) / RES) + 1, int((max(ys) - y0 + 0.3) / RES) + 1
+    if W * H > 9_000_000:
+        return pts
+    poli = _mascara_poligono(pts, x0, y0, W, H)
+    muro = _rasterizar(lineas.divisores(ESTRUCTURA, x0, y0, x0 + W * RES, y0 + H * RES), x0, y0, W, H)
+    if not (muro & poli).any():
+        return pts
+    libre = poli & ~muro
+    lab, tam, _ = _etiquetar(libre)
+    angosto = _dilatar(~libre, 5)  # lo que no tiene 25 cm libres (el hueco entre las dos caras de un muro)
+    vivos = np.unique(lab[~angosto & libre])
+    vivos = vivos[vivos > 0]
+    if not len(vivos):
+        return pts
+    orden = vivos[np.argsort(-tam[vivos])]
+    if len(orden) > 1 and tam[orden[1]] > 0.1 * tam[orden[0]]:
+        return pts
+    m = _dilatar(lab == orden[0], 1) & poli  # el borde queda sobre la cara del muro
+    a0 = _area(pts)
+    if abs(m.sum() * RES * RES - a0) <= 0.01 * a0 or m.sum() * RES * RES < 0.5 * a0:
+        return pts
+    cont = _contorno(m)
+    if len(cont) < 4:
+        return pts
+    lejos = max(range(len(cont)), key=lambda i: (cont[i][0] - cont[0][0]) ** 2 + (cont[i][1] - cont[0][1]) ** 2)
+    simple = _rdp(cont[: lejos + 1], 1.5)[:-1] + _rdp(cont[lejos:] + [cont[0]], 1.5)[:-1]
+    mundo = [(x0 + (px + 0.5) * RES, y0 + (py + 0.5) * RES) for px, py in simple]
+    seg = np.concatenate([lineas.divisores(ESTRUCTURA, x0, y0, x0 + W * RES, y0 + H * RES),
+                          np.array([[*pts[i], *pts[(i + 1) % len(pts)]] for i in range(len(pts))])])
+    mundo = _limpiar(_pegar(mundo, seg, 0.06), 0.03)
+    if len(mundo) < 3:
+        return pts
+    return [(round(x, 4), round(y, 4)) for x, y in mundo]
+
+
 def _centro(pts) -> tuple[float, float]:
     return sum(q[0] for q in pts) / len(pts), sum(q[1] for q in pts) / len(pts)
 
