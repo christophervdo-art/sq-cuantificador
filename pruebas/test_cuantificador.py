@@ -416,6 +416,81 @@ class Deteccion(unittest.TestCase):
         self.assertEqual(O.detectar_en_plano(o, plano, [], "p1"), 0)
 
 
+class LectorRapido(unittest.TestCase):
+    """El lector propio (dxf_rapido) lee lo mismo que ezdxf completo: largo de líneas por capa, contornos, textos
+    y bloques. Cubre arcos con el sistema del objeto al revés (espejo), bulges, elipses, splines, inserciones
+    giradas/escaladas/en espejo, MINSERT, HATCH con lados y arco en sentido horario, MLINE y cotas."""
+
+    @classmethod
+    def setUpClass(cls):
+        d = ezdxf.new("R2018", setup=True)
+        m = d.modelspace()
+        b = d.blocks.new("MUEBLE", base_point=(1, 1))
+        b.add_line((0, 0), (2, 0)); b.add_circle((1, 1), 0.5, dxfattribs={"layer": "A-MUEBLE"})
+        b.add_text("REGADERA", height=0.2, dxfattribs={"insert": (1, 1.5)})
+        b2 = d.blocks.new("DEPTO")
+        b2.add_lwpolyline([(0, 0), (5, 0), (5, 4), (0, 4)], close=True, dxfattribs={"layer": "A-MUROS"})
+        b2.add_blockref("MUEBLE", (2, 2), dxfattribs={"rotation": 30, "xscale": 1.5, "yscale": 1.5})
+        m.add_blockref("DEPTO", (10, 0), dxfattribs={"layer": "DEPTOS"})
+        m.add_blockref("DEPTO", (30, 0), dxfattribs={"layer": "DEPTOS", "xscale": -1, "rotation": 90})
+        mi = m.add_blockref("MUEBLE", (0, 20)); mi.grid(size=(2, 3), spacing=(3, 4))
+        m.add_arc((5, 5), 2, 10, 200, dxfattribs={"layer": "A-ARCOS", "extrusion": (0, 0, -1)})
+        m.add_circle((50, 5), 1.2, dxfattribs={"layer": "A-ARCOS"})
+        m.add_lwpolyline([(0, 0, 0, 0, 0.5), (4, 0, 0, 0, 0), (4, 3), (0, 3)], format="xyseb", close=True,
+                         dxfattribs={"layer": "IMPER"})
+        m.add_polyline2d([(60, 0), (64, 0), (64, 2), (60, 2)], close=True, dxfattribs={"layer": "IMPER"})
+        m.add_ellipse((70, 5), major_axis=(3, 1), ratio=0.4, dxfattribs={"layer": "A-ARCOS"})
+        m.add_spline([(80, 0), (82, 3), (85, 1), (88, 4)], dxfattribs={"layer": "A-ARCOS"})
+        m.add_mtext("PLANTA\\PBAJA {\\fArial|b1;N1}", dxfattribs={"layer": "A-TEXTO", "insert": (0, -5), "char_height": 0.6})
+        m.add_text("PLANTA TIPO", height=0.6, dxfattribs={"layer": "A-TEXTO", "insert": (40, -5)})
+        h = m.add_hatch(dxfattribs={"layer": "SQ-IMPER-RELLENO"})
+        h.paths.add_polyline_path([(90, 0, 0), (95, 0, 0.3), (95, 4, 0), (90, 4, 0)], is_closed=True)
+        ep = h.paths.add_edge_path()
+        ep.add_line((100, 0), (104, 0)); ep.add_arc((104, 2), 2, 270, 90, ccw=True)
+        ep.add_line((104, 4), (100, 4)); ep.add_line((100, 4), (100, 0))
+        h2 = m.add_hatch(dxfattribs={"layer": "SQ-IMPER-RELLENO"})
+        ep2 = h2.paths.add_edge_path()
+        ep2.add_line((110, 0), (114, 0)); ep2.add_arc((114, 2), 2, 90, 270, ccw=False)
+        ep2.add_line((114, 4), (110, 4)); ep2.add_line((110, 4), (110, 0))
+        ml = m.add_mline([(120, 0), (130, 0), (130, 8)], dxfattribs={"layer": "A-MUROS", "scale_factor": 0.15})
+        m.add_linear_dim(base=(0, -2), p1=(0, 0), p2=(4, 0), dxfattribs={"layer": "A-COTAS"}).render()
+        cls.ruta = TMP / "rapido.dxf"
+        d.saveas(cls.ruta)
+
+    def test_igual_que_ezdxf(self):
+        import collections
+        import numpy as np
+        from cuantificador import lector as L
+
+        a = L.leer_rapido(str(self.ruta)); b = L.leer_ezdxf(str(self.ruta))
+
+        def largos(p):
+            s = np.frombuffer(bytes(p.seg), dtype=np.float32).reshape(-1, 4).astype(float)
+            c = np.frombuffer(bytes(p.seg_capa), dtype=np.uint16)
+            ln = np.hypot(s[:, 2] - s[:, 0], s[:, 3] - s[:, 1])
+            return {n: float(ln[c == k].sum()) for k, n in enumerate(p.capas_seg)}
+
+        la, lb = largos(a), largos(b)
+        for capa in ("A-MUROS", "A-MUEBLE", "DEPTOS", "A-ARCOS", "IMPER"):
+            self.assertAlmostEqual(la.get(capa, 0), lb.get(capa, 0), delta=0.01 * max(lb.get(capa, 0), 1), msg=capa)
+        # la cota: aquí sus líneas van en la capa de la cota; ezdxf deja en «0» las de su bloque
+        cota = lambda d: d.get("A-COTAS", 0) + d.get("0", 0)
+        self.assertAlmostEqual(cota(la), cota(lb), delta=0.01 * cota(lb))
+        pa = sorted((q.capa, round(q.area, 2)) for q in a.poligonos)
+        pb = sorted((q.capa, round(q.area, 2)) for q in b.poligonos)
+        self.assertEqual(len(pa), len(pb))
+        for (ca, aa), (cb, ab) in zip(pa, pb):
+            self.assertEqual(ca, cb); self.assertAlmostEqual(aa, ab, delta=0.01 * max(ab, 1))
+        self.assertEqual(sorted((t.texto, round(t.x, 3)) for t in a.textos), sorted((t.texto, round(t.x, 3)) for t in b.textos))
+        self.assertEqual(sorted((t.texto, round(t.x, 3), round(t.y, 3)) for t in a.textos_anidados),
+                         sorted((t.texto, round(t.x, 3), round(t.y, 3)) for t in b.textos_anidados))
+        self.assertEqual(collections.Counter(n for n, *_ in a.bloques), collections.Counter(n for n, *_ in b.bloques))
+        self.assertEqual(sorted((n, round(x, 3), round(y, 3)) for n, _, x, y in a.bloques),
+                         sorted((n, round(x, 3), round(y, 3)) for n, _, x, y in b.bloques))
+        for k in range(4):
+            self.assertAlmostEqual(a.caja[k], b.caja[k], delta=0.02)
+
+
 class CaraInterior(unittest.TestCase):
     """Christopher (11-dic): la regadera cerrada en la proyección del muro llega a la primera cara desde adentro y
     sigue el quiebre de la columna en escalón."""

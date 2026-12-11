@@ -91,6 +91,16 @@ def _texto_plano(e) -> str:
 
 
 def leer(ruta: str, nombre: str | None = None, max_segmentos: int = 8_000_000) -> Plano:
+    """Lee con el lector rápido; si el archivo es binario o trae algo que no conoce, con ezdxf completo."""
+    from . import dxf_rapido
+
+    try:
+        return leer_rapido(ruta, nombre, max_segmentos)
+    except dxf_rapido.NoSoportado:
+        return leer_ezdxf(ruta, nombre, max_segmentos)
+
+
+def leer_ezdxf(ruta: str, nombre: str | None = None, max_segmentos: int = 8_000_000) -> Plano:
     doc = ezdxf.readfile(ruta)
     msp = doc.modelspace()
     capas: dict[str, int] = {}
@@ -278,6 +288,183 @@ def _segmentos(doc, msp, max_segmentos: int):
     else:
         caja = (math.inf, math.inf, -math.inf, -math.inf)
     return seg, seg_capa, indice, caja, anidados, txt_anidados
+
+
+def leer_rapido(ruta: str, nombre: str | None = None, max_segmentos: int = 8_000_000) -> Plano:
+    """Lo mismo que `leer_ezdxf`, con el lector propio (dxf_rapido): ~4 veces más rápido en planos grandes."""
+    import numpy as np
+
+    from . import dxf_rapido as R
+
+    doc = R.leer(ruta)
+    capas: dict[str, int] = {}
+    poligonos: list[Poligono] = []
+    textos: list[Texto] = []
+    verticales: list[tuple[str, int, list, bool]] = []
+    for e in doc.msp:
+        capa = e.capa()
+        capas[capa] = capas.get(capa, 0) + 1
+        t = e.tipo
+        try:
+            if VERTICAL.match(capa) and t in ("LWPOLYLINE", "LINE", "POLYLINE"):
+                if t == "LINE":
+                    pts, cerrada = [(e.f(10), e.f(20)), (e.f(11), e.f(21))], False
+                elif t == "LWPOLYLINE":
+                    pts, cerrada = R.lw_puntos(e)
+                    pts = _sin_cierre(pts, cerrada)
+                else:
+                    pts, cerrada = [(v.f(10), v.f(20)) for v in e.hijos], bool(e.i(70) & 1)
+                if len(pts) >= 2:
+                    verticales.append((capa, e.color(), pts, cerrada))
+                continue
+            if t == "LWPOLYLINE" and e.i(70) & 1 and len(R._lw_vertices(e)) >= 3:
+                pts, _ = R.lw_puntos(e)
+                poligonos.append(Poligono(capa, e.color(), _sin_cierre(pts, True), t))
+            elif t == "POLYLINE" and e.i(70) & 1 and not e.i(70) & (8 | 16 | 64):
+                pts = [(v.f(10), v.f(20)) for v in e.hijos if not v.i(70) & 16]
+                if len(pts) >= 3:
+                    poligonos.append(Poligono(capa, e.color(), pts, t))
+            elif t == "HATCH":
+                for pts in R.hatch_contornos(e):
+                    pts = _sin_cierre(pts, True)
+                    if len(pts) >= 3:
+                        poligonos.append(Poligono(capa, e.color(), pts, t))
+            elif t in ("TEXT", "MTEXT"):
+                tx, x, y, alto = R.texto_de(e)
+                textos.append(Texto(capa, tx, x, y, float(alto or 0)))
+        except R.NoSoportado:
+            raise
+        except Exception:  # una entidad rara no debe tumbar la lectura
+            continue
+
+    MAX_ANIDADOS = 400_000
+    DIMS = ("DIMENSION", "ARC_DIMENSION", "LARGE_RADIAL_DIMENSION")
+    cache: dict[str, tuple] = {}
+
+    def _pt(m, x, y):
+        v = m.transform((x, y, 0))
+        return v.x, v.y
+
+    def _transf(xy, m):
+        if not len(xy):
+            return np.zeros((0, 4))
+        M = np.array(list(m.rows()), dtype=np.float64)
+        a = np.c_[xy[:, 0], xy[:, 1], np.zeros(len(xy)), np.ones(len(xy))] @ M
+        b = np.c_[xy[:, 2], xy[:, 3], np.zeros(len(xy)), np.ones(len(xy))] @ M
+        return np.c_[a[:, 0], a[:, 1], b[:, 0], b[:, 1]]
+
+    def bloque(nombre, pila):
+        if nombre in cache:
+            return cache[nombre]
+        if nombre in pila or len(pila) > 30:
+            return np.zeros((0, 4)), [], [], []
+        b = doc.bloques.get(nombre)
+        if b is None:
+            cache[nombre] = (np.zeros((0, 4)), [], [], [])
+            return cache[nombre]
+        cache[nombre] = contenido(b[1], pila + (nombre,))
+        return cache[nombre]
+
+    def lugar(ins, m, bxy, base):
+        if not len(bxy):
+            return ins.x, ins.y
+        bx0 = min(bxy[:, 0].min(), bxy[:, 2].min()); bx1 = max(bxy[:, 0].max(), bxy[:, 2].max())
+        by0 = min(bxy[:, 1].min(), bxy[:, 3].min()); by1 = max(bxy[:, 1].max(), bxy[:, 3].max())
+        if bx0 - 0.5 <= base.x <= bx1 + 0.5 and by0 - 0.5 <= base.y <= by1 + 0.5:
+            return ins.x, ins.y
+        return _pt(m, (bx0 + bx1) / 2, (by0 + by1) / 2)
+
+    def contenido(entidades, pila):
+        xy: list = []
+        capas_: list = []
+        trozos: list = []
+        subs: list = []
+        txts: list = []
+        dentro = bool(pila)
+        for e in entidades:
+            t = e.tipo
+            if t in ("TEXT", "MTEXT"):
+                if dentro and len(txts) < MAX_ANIDADOS:
+                    try:
+                        tx, x, y, alto = R.texto_de(e)
+                        txts.append(Texto(e.capa(), tx, x, y, float(alto or 0)))
+                    except Exception:
+                        pass
+                continue
+            if t in NO_DIBUJAR or t in R.SIN_LINEAS:
+                continue
+            if t == "INSERT" or t in DIMS:
+                es_dim = t in DIMS
+                try:
+                    for nombre_b, m, ins in R.inserciones(e, doc.bloques):
+                        bxy, bcapas, bsubs, btxts = bloque(nombre_b, pila)
+                        capa = e.capa()
+                        if not es_dim:
+                            if len(subs) < MAX_ANIDADOS:
+                                base = doc.bloques.get(nombre_b, (R.Vec3(), []))[0]
+                                subs.append((nombre_b, capa, *lugar(ins, m, bxy, base)))
+                            if bsubs or btxts:
+                                for n, c, x, y in bsubs[: MAX_ANIDADOS - len(subs)]:
+                                    subs.append((n, capa if c == "0" else c, *_pt(m, x, y)))
+                                for tx in btxts[: MAX_ANIDADOS - len(txts)]:
+                                    txts.append(Texto(capa if tx.capa == "0" else tx.capa, tx.texto, *_pt(m, tx.x, tx.y), tx.alto))
+                        if not len(bxy):
+                            continue
+                        trozos.append((_transf(bxy, m), [capa if c == "0" else c for c in bcapas]))
+                except R.NoSoportado:
+                    raise
+                except Exception:
+                    continue
+                continue
+            try:
+                for pts in R.lineas_de(e, doc.estilos_ml):
+                    c = e.capa()
+                    for a, b in zip(pts, pts[1:]):
+                        xy.append((a[0], a[1], b[0], b[1]))
+                        capas_.append(c)
+            except R.NoSoportado:
+                raise
+            except Exception:
+                continue
+        arr = [np.array(xy, dtype=np.float64).reshape(-1, 4)] + [tz for tz, _ in trozos]
+        for _, cs in trozos:
+            capas_.extend(cs)
+        return (np.concatenate(arr) if len(arr) > 1 else arr[0]), capas_, subs, txts
+
+    xy, capas_seg, anidados, txt_anidados = contenido(doc.msp, ())
+    xy = xy[:max_segmentos]
+    capas_seg = capas_seg[:max_segmentos]
+    indice: dict[str, int] = {}
+    ids = [indice.setdefault(c, len(indice)) if len(indice) < 65000 else 0 for c in capas_seg]
+    seg = array("f")
+    if len(xy):
+        seg.frombytes(xy.astype(np.float32).tobytes())
+        caja = (float(min(xy[:, 0].min(), xy[:, 2].min())), float(min(xy[:, 1].min(), xy[:, 3].min())),
+                float(max(xy[:, 0].max(), xy[:, 2].max())), float(max(xy[:, 1].max(), xy[:, 3].max())))
+    else:
+        caja = (0, 0, 1, 1)
+    return Plano(
+        nombre=nombre or ruta.replace("\\", "/").split("/")[-1],
+        version=doc.version,
+        unidades=doc.unidades,
+        entidades=len(doc.msp),
+        capas=sorted(capas.items(), key=lambda kv: -kv[1]),
+        seg=seg,
+        poligonos=poligonos,
+        textos=textos,
+        seg_capa=array("H", ids),
+        capas_seg=list(indice),
+        bloques=anidados,
+        textos_anidados=txt_anidados,
+        verticales=verticales,
+        caja=caja,
+    )
+
+
+def _sin_cierre(pts: list, cerrada: bool) -> list:
+    if cerrada and len(pts) > 1 and math.dist(pts[0], pts[-1]) < 1e-9:
+        return pts[:-1]
+    return pts
 
 
 PALABRAS_PLANTA = re.compile(r"\b(PLANTA|NIVEL|S[OÓ]TANO|MEZZANINE|AZOTEA|CONJUNTO|ROOF|PB)\b", re.I)
